@@ -19,6 +19,7 @@ import { groupItems, ungroupItems, groupInfo, reorder, alignItems, selectionUnit
 import { ScrollEngine, contentBottom } from './scroll-engine.js';
 import { uid, debounce, formatBytes, formatDate, escapeHtml, clamp, rectsIntersect } from './util.js';
 import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS, NOTE_PAD, TEXT_LINE, noteIconRect, noteFoldButton, noteDeleteButton, noteAttached, noteHandle, noteTextTop, noteTextBottom, noteResizeHandle, noteMinSize, bbox, checkHeight, tableCtlSize, tableAddRowBtn, tableAddColBtn, tableResizeHandle, tableMinSize, objHandle, objDeleteButton, objBarH, transformItem, drawItem, isHighlighter, foldHidden, layerSorted, layerUsable, layerHidden, setLayerState, layerOf, DEFAULT_LAYER, checkRowAt, checkBox, checkRowH, cellAt, cellRect, tableSize, hitTest, linkHit, inactiveIds, inkTheme } from './ink.js';
+import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
 const APP_VERSION = '1.4.1';
@@ -1274,6 +1275,76 @@ $('#btnPaper').addEventListener('click', () => {
 });
 settings.on('change', ({ path }) => { if (path === 'paperDark' || path === '*') applyPaper(); });
 applyPaper();
+
+// ── 색 가리기(암기) ──
+viewer.postRender = (canvas, scale) => maskCanvas(canvas, Math.max(3, Math.round(scale * 1.4)));
+let maskKey = '';
+function applyMask() {
+  const on = settings.get('maskOn'), cols = settings.get('maskColors');
+  const key = (on ? 1 : 0) + cols.join();
+  $('#btnMask').classList.toggle('on', on && cols.length > 0);
+  if (key === maskKey) return;
+  const was = maskKey;
+  maskKey = key;
+  setMask(on, cols);
+  if (!was && !on) return; // 처음 켤 때 꺼져 있으면 할 일 없음
+  if (viewer.pdf) viewer.rerenderAll(); // PDF 쪽 그림을 다시 그려 가림/되돌림
+  viewer.requestInk();
+  if (typing) typingMod.refreshMask(typing.ed.editor);
+}
+function renderMaskPanel() {
+  const cols = settings.get('maskColors');
+  $('#maskOn').checked = settings.get('maskOn');
+  const box = $('#maskColors');
+  box.innerHTML = '';
+  const list = [...MASK_COLORS];
+  for (const c of cols) if (!list.some(([x]) => x.toLowerCase() === c.toLowerCase())) list.push([c, c]);
+  for (const [c, name] of list) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cols.some((x) => x.toLowerCase() === c.toLowerCase()) ? 'on' : '';
+    b.innerHTML = `<i style="background:${c}"></i>${escapeHtml(name)}`;
+    b.addEventListener('click', () => {
+      const cur = settings.get('maskColors');
+      const has = cur.some((x) => x.toLowerCase() === c.toLowerCase());
+      const next = has ? cur.filter((x) => x.toLowerCase() !== c.toLowerCase()) : [...cur, c];
+      settings.set('maskColors', next);
+      if (!has && !settings.get('maskOn')) settings.set('maskOn', true); // 색을 고르면 바로 켬
+      renderMaskPanel();
+    });
+    box.appendChild(b);
+  }
+}
+$('#btnMask').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const pnl = $('#maskPanel');
+  if (!pnl.hidden) { pnl.hidden = true; return; }
+  renderMaskPanel();
+  pnl.hidden = false;
+  const r = $('#btnMask').getBoundingClientRect(), er = $('#editor').getBoundingClientRect();
+  pnl.style.top = r.bottom - er.top + 8 + 'px';
+  pnl.style.left = clamp(r.right - er.left - pnl.offsetWidth, 8, er.width - pnl.offsetWidth - 8) + 'px';
+});
+document.addEventListener('pointerdown', (e) => { if (!$('#maskPanel').hidden && !e.target.closest('#maskPanel, #btnMask')) $('#maskPanel').hidden = true; });
+$('#maskOn').addEventListener('change', (e) => { settings.set('maskOn', e.target.checked); });
+// 설정 창(휴대폰)에서 색 고르기: 설정 창 위에 가리기 창을 띄움
+$('#btnMaskColors').addEventListener('click', () => {
+  renderMaskPanel();
+  const pnl = $('#maskPanel'), host = $('#settingsDlg') || document.body;
+  host.appendChild(pnl);
+  pnl.hidden = false;
+  pnl.style.position = 'fixed'; pnl.style.top = '80px'; pnl.style.left = Math.max(8, (innerWidth - 270) / 2) + 'px';
+  const back = () => { pnl.hidden = true; pnl.style.position = ''; $('#editor').appendChild(pnl); };
+  setTimeout(() => document.addEventListener('pointerdown', function off(e) { if (!e.target.closest('#maskPanel')) { back(); document.removeEventListener('pointerdown', off, true); } }, true), 0);
+});
+$('#maskCustom').addEventListener('change', (e) => {
+  const c = e.target.value, cur = settings.get('maskColors');
+  if (!cur.some((x) => x.toLowerCase() === c.toLowerCase())) settings.set('maskColors', [...cur, c].slice(-8));
+  settings.set('maskOn', true);
+  renderMaskPanel();
+});
+settings.on('change', ({ path }) => { if (path === 'maskOn' || path === 'maskColors' || path === '*') applyMask(); });
+applyMask();
 
 // ── 글자색 프리셋 + Ctrl+K (타이핑형·Word) ──
 function renderColorPresets() {
@@ -4112,6 +4183,11 @@ function renderToolPopup(tool) {
     const seg = h(`<div class="row"><span>모양</span><div class="seg">${kinds.map(([k, l]) => `<button value="${k}" class="${settings.get('shape').kind === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>`);
     seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { settings.set('shape', { ...settings.get('shape'), kind: b.value }); renderToolPopup('shape'); }));
     pop.appendChild(seg);
+    // 채우기: 사각형·원
+    const sk = settings.get('shape').kind, fl = settings.get('shape').fill || 'none';
+    const fseg = h(`<div class="row"><span>채우기</span><div class="seg shape-fill">${[['none', '없음'], ['solid', '채우기'], ['soft', '반투명']].map(([k, l]) => `<button value="${k}" class="${fl === k ? 'on' : ''}" ${sk === 'rect' || sk === 'ellipse' ? '' : 'disabled title="사각형·원에서만"'}>${l}</button>`).join('')}</div></div>`);
+    fseg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { settings.set('shape', { ...settings.get('shape'), fill: b.value }); renderToolPopup('shape'); }));
+    pop.appendChild(fseg);
   }
   if (tool === 'text') pop.appendChild(slider('글자 크기', 'text.size', 8, 72, 1, (v) => `${v}pt`));
   if (tool === 'eraser') {

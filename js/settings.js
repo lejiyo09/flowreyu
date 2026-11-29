@@ -48,6 +48,8 @@ export const GESTURES = [
 export const DEFAULTS = {
   theme: 'system', // system | light | dark
   glass: false, // 글래스모피즘 디자인 (반투명 패널 + 배경 흐림)
+  maskOn: false, // 색 가리기(암기) 모드
+  maskColors: ['#e53935'], // 가릴 색 (색상으로 비교)
   paperDark: false, // 흑백 반전: 검은 종이·흰 글씨로 보기 (PDF·필기·타이핑·한글, 인쇄·내보내기는 원래대로)
   typingColors: ['#c62828', '#1e63d6', '#2e7d32', '#ef6c00', '#6a1b9a'], // 타이핑형·Word 글자색 프리셋
   typingColorActive: 0, // Ctrl+K 로 칠할 프리셋 번호
@@ -81,7 +83,7 @@ export const DEFAULTS = {
   pen: { color: '#111111', width: 2.2, recent: ['#111111', '#e53935', '#1e63d6'], mode: 'free' }, // mode: free(자유) | line(직선) | shape(도형 인식)
   hl: { color: '#fff176', width: 14, recent: ['#fff176', '#a5f3a1', '#9fd8ff'], mode: 'free' },
   eraser: { mode: 'stroke', size: 16, autoReturn: false, text: false }, // stroke | area, size: 화면 px, autoReturn: 한 번 지우면 이전 도구로, text: 텍스트도 지우기
-  shape: { kind: 'rect', color: '#1e63d6', width: 2 },
+  shape: { kind: 'rect', color: '#1e63d6', width: 2, fill: 'none' }, // fill: none | solid(채우기) | soft(반투명) — 사각형·원
   text: { color: '#111111', size: 16 },
   note: { color: '#fff59d' }, // 포스트잇 색
   lasso: {},
@@ -151,9 +153,13 @@ function sanitize(s) {
   if (!Array.isArray(s.typingColors) || s.typingColors.length !== 5 || !s.typingColors.every((c) => /^#[0-9a-f]{6}$/i.test(c))) s.typingColors = [...DEFAULTS.typingColors];
   s.typingColorActive = clamp(Math.round(+s.typingColorActive) || 0, 0, 4);
   s.paperDark = !!s.paperDark;
+  s.maskOn = !!s.maskOn;
+  if (!Array.isArray(s.maskColors)) s.maskColors = [...DEFAULTS.maskColors];
+  s.maskColors = s.maskColors.filter((c) => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 8);
   for (const k of ['pen', 'hl']) if (!['free', 'line', 'shape'].includes(s[k].mode)) s[k].mode = 'free';
   s.eraser.size = clamp(+s.eraser.size || 16, 4, 120);
   s.shape.width = clamp(+s.shape.width || 2, 0.3, 30);
+  if (!['none', 'solid', 'soft'].includes(s.shape.fill)) s.shape.fill = 'none';
   s.text.size = clamp(+s.text.size || 16, 6, 120);
   if (!['system', 'light', 'dark'].includes(s.theme)) s.theme = 'system';
   s.glassClear = clamp(Math.round(+s.glassClear), 0, 90);

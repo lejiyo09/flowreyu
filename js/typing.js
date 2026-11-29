@@ -14,6 +14,7 @@ import {
 } from '../vendor/tiptap/tiptap.mjs';
 import { clamp } from './util.js';
 import { pageGeom, GAP } from './typing-page.js';
+import { mask, matchHex } from './colormask.js';
 export { PAPER, MARGINS, FONTS, DEFAULT_PAGE, pageGeom } from './typing-page.js';
 
 const SCREEN_MARGIN = 16; // 화면 가장자리 여백 (px)
@@ -324,6 +325,35 @@ export function setSearchHits(editor, hits, cur = -1) {
   editor.view.dispatch(editor.state.tr.setMeta(searchKey, { hits, cur }).setMeta('addToHistory', false));
 }
 
+/** 색 가리기: 고른 색 글자를 회색 상자로 (장식만, 문서는 그대로) */
+const maskKey = new PluginKey('typingMask');
+function maskDecos(doc) {
+  if (!mask.on) return DecorationSet.empty;
+  const out = [];
+  doc.descendants((node, pos) => {
+    if (!node.isText) return true;
+    const c = node.marks.find((m) => m.type.name === 'textStyle')?.attrs.color;
+    if (c && matchHex(String(c).trim())) out.push(Decoration.inline(pos, pos + node.nodeSize, { class: 'mask-hit' }));
+    return false;
+  });
+  return DecorationSet.create(doc, out);
+}
+const MaskColors = Extension.create({
+  name: 'maskColors',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: maskKey,
+      state: {
+        init: (_c, st) => maskDecos(st.doc),
+        apply: (tr, v, _o, st) => (tr.docChanged || tr.getMeta(maskKey) ? maskDecos(st.doc) : v),
+      },
+      props: { decorations: (st) => maskKey.getState(st) },
+    })];
+  },
+});
+/** 가릴 색이 바뀐 뒤 다시 그리기 */
+export function refreshMask(editor) { editor.view.dispatch(editor.state.tr.setMeta(maskKey, true).setMeta('addToHistory', false)); }
+
 /** 탭 문자 (가져온 문서의 탭. 채움선 문단에서는 남은 폭을 채움) */
 const Tab = Node.create({
   name: 'tab',
@@ -485,7 +515,7 @@ export function createEditor(host, o) {
         inlineOptions: { onClick: (node, pos) => o.onMathEdit?.(node, pos, 'inline') },
         blockOptions: { onClick: (node, pos) => o.onMathEdit?.(node, pos, 'block') },
       }),
-      PageBreak, ParagraphFormat, Tab, TableFormat, SelectKeys, SearchHighlight,
+      PageBreak, ParagraphFormat, Tab, TableFormat, SelectKeys, SearchHighlight, MaskColors,
       Extension.create({ name: 'pagination', addProseMirrorPlugins: () => [paginationPlugin(() => g, (n) => o.onPages?.(n))] }),
     ],
     // data-gramm 등: Grammarly 같은 확장이 붙지 않게 — 문서가 확대·이동(CSS 변환)되므로 확장이 그리는 밑줄이 엉뚱한 곳에 뜸

@@ -5,7 +5,7 @@ import {
   setStrokingRgbColor, setGraphicsState, drawObject, setFillingRgbColor, closePath, fill,
 } from '../vendor/pdf-lib/pdf-lib.esm.min.js';
 import { itemPolygons, galleryContent } from './gallery.js';
-import { strokeRuns, shapePolylines, textLayout, drawItem, bbox, foldHidden, checkHeight, layerSorted } from './ink.js';
+import { strokeRuns, shapePolylines, textLayout, drawItem, bbox, foldHidden, checkHeight, layerSorted, SOFT_FILL } from './ink.js';
 
 function hexToRgb(hex) {
   let h = hex.replace('#', '');
@@ -52,6 +52,7 @@ export async function exportAnnotatedPdf(pdfBytes, pageTransforms, getItems, onP
     const ops = [pushGraphicsState(), concatTransformationMatrix(...inv)];
     const gsNormal = gs(page, 'n', { Type: 'ExtGState', ca: 1, CA: 1, BM: 'Normal' });
     const gsMul = gs(page, 'm', { Type: 'ExtGState', ca: 1, CA: 1, BM: 'Multiply' });
+    const gsSoft = gs(page, 's', { Type: 'ExtGState', ca: SOFT_FILL, CA: 1, BM: 'Normal' }); // 반투명 채운 도형
     // 형광펜을 먼저 (화면과 같은 순서: 형광펜 레이어가 아래)
     const folded = foldHidden(items); // 접힌 포스트잇 위 필기는 화면처럼 숨김
     const shown = folded ? items.filter((it) => !folded.has(it.id)) : items;
@@ -85,7 +86,15 @@ export async function exportAnnotatedPdf(pdfBytes, pageTransforms, getItems, onP
       ops.push(setGraphicsState(it.tool === 'hl' ? gsMul : gsNormal), setStrokingRgbColor(r, g, b),
         setLineCap(LineCapStyle.Round), setLineJoin(LineJoinStyle.Round));
       if (it.t === 's') for (const run of strokeRuns(it)) ops.push(...polylineOps(run.pts, run.w));
-      else if (it.t === 'sh') for (const pl of shapePolylines(it)) ops.push(...polylineOps(pl, it.w));
+      else if (it.t === 'sh') {
+        if (it.fill && (it.kind === 'rect' || it.kind === 'ellipse')) { // 안 채우기 (반투명은 따로 투명도)
+          const pl = shapePolylines(it)[0];
+          ops.push(pushGraphicsState(), setGraphicsState(it.fill === 'soft' ? gsSoft : gsNormal), setFillingRgbColor(r, g, b), moveTo(pl[0], pl[1]));
+          for (let k = 2; k < pl.length; k += 2) ops.push(lineTo(pl[k], pl[k + 1]));
+          ops.push(closePath(), fill(), popGraphicsState());
+        }
+        for (const pl of shapePolylines(it)) ops.push(...polylineOps(pl, it.w));
+      }
     }
     ops.push(popGraphicsState());
     page.pushOperators(...ops); // (원본 내용은 pdf-lib 가 q/Q 로 감싸 둔다)

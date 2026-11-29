@@ -16,6 +16,7 @@
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <symbol id="i-paper" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5z" fill="currentColor"/></symbol>
+    <symbol id="i-mask" viewBox="0 0 24 24"><path d="M4 7h7M4 12h4M4 17h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="12" y="9.5" width="8" height="5" rx="1.5" fill="currentColor"/></symbol>
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1.2-4.6L15.8 4.8a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8 4 20z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13.8 6.8l3.4 3.4" stroke="currentColor" stroke-width="1.7"/></symbol>
     <symbol id="i-hl" viewBox="0 0 24 24"><path d="M9 14l-3 3v3h3l3-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 14l7.5-9.5a1.8 1.8 0 0 1 2.6-.2l1 1a1.8 1.8 0 0 1-.2 2.6L12 17z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3 21h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8.5 19.5l-4.3-4.3a2 2 0 0 1 0-2.8l8.6-8.6a2 2 0 0 1 2.8 0l4.4 4.4a2 2 0 0 1 0 2.8l-7.5 8.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 9.5l6.5 6.5M8.5 19.5H20" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
@@ -110,6 +111,7 @@
       <select class="surf-bg" id="surfBg" title="배경 무늬" hidden><option value="blank">무지</option><option value="lined">줄</option><option value="grid">모눈</option><option value="dot">점</option></select>
       <button class="icon-btn" id="btnDebug" title="입력 로그" hidden><svg><use href="#i-bug"/></svg></button>
       <button class="icon-btn" id="btnSearch" title="글자 찾기 (Ctrl+F)"><svg><use href="#i-search"/></svg></button>
+      <button class="icon-btn" id="btnMask" title="색 가리기(암기): 고른 색의 글자·필기를 회색으로 가림"><svg><use href="#i-mask"/></svg></button>
       <button class="icon-btn" id="btnPaper" title="흑백 반전: 검은 종이·흰 글씨로 보기 (다른 색은 그대로, 인쇄·내보내기는 원래대로)"><svg><use href="#i-paper"/></svg></button>
       <button class="icon-btn" id="btnClock" title="스톱워치·타이머"><svg><use href="#i-clock"/></svg></button>
       <button class="icon-btn" id="btnLayers" title="레이어"><svg><use href="#i-layers"/></svg></button>
@@ -326,6 +328,12 @@
   </nav>
 
   <div id="toolPopup" class="popup tool-popup" data-ui hidden></div>
+  <div id="maskPanel" class="popup mask-panel" data-ui hidden>
+    <div class="row"><b>색 가리기 (암기)</b><input type="checkbox" class="switch" id="maskOn"></div>
+    <p class="muted small">고른 색의 글자·필기를 회색 상자로 가립니다 (PDF 글자·직접 쓴 필기·타이핑/Word 글). 저장·인쇄는 그대로.</p>
+    <div class="mask-colors" id="maskColors"></div>
+    <label class="mask-custom">다른 색 추가 <input type="color" id="maskCustom" value="#e53935"></label>
+  </div>
   <div id="audioPanel" class="popup audio-panel" data-ui hidden>
     <div class="ap-head">
       <b>음성 녹음</b>
@@ -462,6 +470,8 @@
             <button type="button" value="system">시스템</button><button type="button" value="light">라이트</button><button type="button" value="dark">다크</button>
           </div>
         </div>
+        <div class="row"><span>흑백 반전<small>검은 종이·흰 글씨로 보기 (다른 색은 그대로, 인쇄·내보내기는 원래대로). 위쪽 바 ◧ 버튼과 같음</small></span><input type="checkbox" class="switch" data-setting="paperDark"></div>
+        <div class="row"><span>색 가리기 (암기)<small>고른 색의 글자·필기를 회색으로 가림. 색 고르기는 위쪽 바의 가리기 버튼 (휴대폰은 아래 버튼)</small></span><span><input type="checkbox" class="switch" data-setting="maskOn"> <button type="button" class="btn sm" id="btnMaskColors">색 고르기</button></span></div>
         <div class="row"><span>글래스 디자인<small>반투명 유리 느낌의 도구 모음·패널 (배경 흐림). 오래된 기기에서는 조금 느려질 수 있음</small></span><input type="checkbox" class="switch" data-setting="glass"></div>
         <div class="row"><span>도구 모음 위치<small>도구 모음 맨 앞 손잡이(⋮⋮)를 끌어 옮기고, 탭하면 가로/세로가 바뀝니다</small></span><button type="button" class="btn sm" id="btnTbReset">아래로 되돌리기</button></div>
         <div class="row"><span>글래스 투명도 <b data-out="glassClear"></b><small>높을수록 뒤가 많이 비침 (글래스 디자인을 켰을 때)</small></span><input type="range" min="0" max="90" step="5" data-setting="glassClear"></div>

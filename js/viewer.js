@@ -523,6 +523,7 @@ export class Viewer extends Emitter {
     const task = await this._renderTo(c, p, scale, 0, 0);
     await task.promise;
     if (!this.pages.includes(p)) return;
+    this.postRender?.(c, scale); // 색 가리기 등 (main.js)
     this._freeBase(p);
     p.base = c;
     p.baseScale = scale;
@@ -551,6 +552,7 @@ export class Viewer extends Emitter {
     await task.promise;
     this._detailTask = null;
     if (!this.pages.includes(p)) return;
+    this.postRender?.(c, scale);
     this._freeDetail(p);
     const ox = Math.floor(lx) / scale, oy = Math.floor(ly) / scale;
     c.style.left = ox + 'px';
@@ -560,6 +562,12 @@ export class Viewer extends Emitter {
     p.detail = c;
     p.detailKey = key;
     p.el.appendChild(c);
+  }
+
+  /** PDF 쪽 그림을 모두 다시 그림 (색 가리기 설정이 바뀐 경우 등) */
+  rerenderAll() {
+    for (const p of this.pages) { this._freeBase(p); this._freeDetail(p); p.el.classList.remove('rendered'); }
+    this.scheduleRender(0);
   }
 
   _freeBase(p) {

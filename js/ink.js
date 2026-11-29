@@ -16,6 +16,8 @@
 //  filled : {id, t:'fp', c, op?(불투명도), pts:[x,y, x,y, ...]}        (채운 다각형 필기: 크롬북 갤러리에서 가져온 획. gallery.js)
 
 /** 지우개가 건드리지 않는 "개체" 종류 (설정의 "개체도 지우기"로 허용) */
+import { matchHex } from './colormask.js';
+
 export const OBJECT_TYPES = new Set(['tx', 'ln', 'im', 'nt', 'cl', 'tb']);
 export const NOTE_COLORS = ['#fff59d', '#ffcc80', '#f8bbd0', '#b3e5fc', '#c5e1a5', '#e1bee7'];
 import { distToSegment, pointInPolygon, uid } from './util.js';
@@ -223,6 +225,8 @@ export function strokeRunPaths(ctx, runs, color) {
  * 그 밖의 색(빨강·파랑…)은 그대로. 저장·인쇄·내보내기는 원래 색 (opts.print 이면 바꾸지 않음)
  */
 export const inkTheme = { dark: false };
+/** 반투명 채우기의 불투명도 (화면·내보내기 같게) */
+export const SOFT_FILL = 0.28;
 const lumCache = new Map();
 function luminance(c) {
   if (lumCache.has(c)) return lumCache.get(c);
@@ -245,10 +249,26 @@ export function displayColor(c) {
 }
 
 export function drawItem(ctx, item, opts) {
+  // 색 가리기 모드: 고른 색의 펜·도형·글은 회색 상자로 (형광펜은 그대로)
+  if (!opts?.print && (item.t === 's' || item.t === 'sh' || item.t === 'tx' || item.t === 'fp') && item.tool !== 'hl' && matchHex(item.c)) {
+    const b = bbox(item), r = Math.min(4, b.h / 2, b.w / 2);
+    ctx.save();
+    ctx.fillStyle = inkTheme.dark ? '#3a3f47' : '#c9ced6';
+    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(b.x, b.y, b.w, b.h, r) : ctx.rect(b.x, b.y, b.w, b.h); ctx.fill();
+    ctx.restore();
+    return;
+  }
   const col = opts?.print ? item.c : displayColor(item.c);
   if (item.t === 's') {
     strokeRunPaths(ctx, itemPath(item), col);
   } else if (item.t === 'sh') {
+    if (item.fill && (item.kind === 'rect' || item.kind === 'ellipse')) { // 채운 도형: 안을 칠하고 테두리
+      ctx.save();
+      ctx.globalAlpha *= item.fill === 'soft' ? SOFT_FILL : 1;
+      ctx.fillStyle = col;
+      ctx.fill(itemPath(item));
+      ctx.restore();
+    }
     ctx.strokeStyle = col;
     ctx.lineWidth = item.w;
     ctx.lineCap = 'round';
@@ -257,7 +277,7 @@ export function drawItem(ctx, item, opts) {
   } else if (item.t === 'fp') {
     ctx.save();
     ctx.globalAlpha *= item.op ?? 1;
-    ctx.fillStyle = item.c;
+    ctx.fillStyle = col; // 갤러리에서 가져온 필기도 흑백 반전에 따름
     ctx.fill(itemPath(item));
     ctx.restore();
   } else if (item.t === 'ln') {
@@ -821,6 +841,11 @@ export function hitTest(item, x, y, r) {
     return false;
   }
   if (item.t === 'sh') {
+    if (item.fill && (item.kind === 'rect' || item.kind === 'ellipse')) { // 채운 도형은 안쪽을 눌러도 잡힘
+      const x0 = Math.min(item.x1, item.x2), x1 = Math.max(item.x1, item.x2), y0 = Math.min(item.y1, item.y2), y1 = Math.max(item.y1, item.y2);
+      if (item.kind === 'rect' ? x >= x0 && x <= x1 && y >= y0 && y <= y1
+        : (((x - (x0 + x1) / 2) / ((x1 - x0) / 2 || 1)) ** 2 + ((y - (y0 + y1) / 2) / ((y1 - y0) / 2 || 1)) ** 2) <= 1) return true;
+    }
     for (const pl of shapePolylines(item)) for (let i = 2; i < pl.length; i += 2) {
       if (distToSegment(x, y, pl[i - 2], pl[i - 1], pl[i], pl[i + 1]) <= r + item.w / 2) return true;
     }
@@ -982,8 +1007,14 @@ function rotateItem(item, r, cx, cy) {
       const [x1, y1] = R(item.x1, item.y1), [x2, y2] = R(item.x2, item.y2);
       return { ...item, x1: r2(x1), y1: r2(y1), x2: r2(x2), y2: r2(y2) };
     }
-    // 사각형·타원 → 같은 모양의 펜 획 (도형은 기울어진 상태를 저장할 수 없음)
+    // 사각형·타원 → 같은 모양의 펜 획 (도형은 기울어진 상태를 저장할 수 없음). 꽉 채운 도형은 채운 다각형으로
     const pl = shapePolylines(item)[0];
+    if (item.fill === 'solid') {
+      const fpts = [];
+      for (let i = 0; i < pl.length; i += 2) { const [x, y] = R(pl[i], pl[i + 1]); fpts.push(r2(x), r2(y)); }
+      const { kind: _k, x1: _a, y1: _b, x2: _c, y2: _d, fill: _f, w: _w, ...rest0 } = item;
+      return { ...rest0, t: 'fp', pts: fpts, op: 1 };
+    }
     const pts = [];
     for (let i = 0; i < pl.length; i += 2) { const [x, y] = R(pl[i], pl[i + 1]); pts.push(r2(x), r2(y), 0.5); }
     const { kind: _k, x1: _a, y1: _b, x2: _c, y2: _d, ...rest } = item;
@@ -1034,7 +1065,7 @@ function sanitizeItem0(raw) {
   if (raw.t === 'sh') {
     if (!['line', 'arrow', 'rect', 'ellipse'].includes(raw.kind)) return null;
     if (![raw.x1, raw.y1, raw.x2, raw.y2, raw.w].every(fin)) return null;
-    return { id, t: 'sh', kind: raw.kind, c, w: raw.w, x1: raw.x1, y1: raw.y1, x2: raw.x2, y2: raw.y2, ...cleanRt(raw.rt) };
+    return { id, t: 'sh', kind: raw.kind, c, w: raw.w, x1: raw.x1, y1: raw.y1, x2: raw.x2, y2: raw.y2, ...(raw.fill === 'solid' || raw.fill === 'soft' ? { fill: raw.fill } : {}), ...cleanRt(raw.rt) };
   }
   if (raw.t === 'tx') {
     if (![raw.x, raw.y, raw.fs].every(fin) || typeof raw.text !== 'string') return null;

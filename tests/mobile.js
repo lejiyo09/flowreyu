@@ -14,6 +14,15 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   const vis = (sel) => page.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.right <= innerWidth + 0.5 && r.left >= 0 && !!e && (e === document.querySelector(sel) || document.querySelector(sel).contains(e)); }, sel);
   check('editor: no horizontal page overflow', (await page.evaluate(() => document.documentElement.scrollWidth)) <= 390);
   for (const sel of ['#btnSettings', '#btnExport', '#pageInd', '#btnUndo', '#btnRedo', '#toolbar [data-tool=pen]']) check(`visible & tappable: ${sel}`, await vis(sel));
+  // 휴대폰: 흑백 반전·색 가리기는 설정 창에서
+  await page.click('#btnSettings');
+  await page.waitForTimeout(300);
+  await page.click('#settingsDlg [data-setting=paperDark]');
+  await page.waitForTimeout(200);
+  check('phone: dark paper and color hiding reachable in settings', await page.evaluate(() => document.querySelector('#editor').classList.contains('paper-dark')) && await page.locator('#settingsDlg [data-setting=maskOn]').isVisible());
+  await page.click('#settingsDlg [data-setting=paperDark]');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
   // 손가락 쓰기 토글 → 한 손가락으로 필기, 두 손가락 이동
   await page.click('#btnFinger');
   check('finger toggle on', await page.evaluate(() => __flexnote.settings.get('fingerDraw')));

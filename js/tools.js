@@ -3,7 +3,7 @@
 import { settings } from './settings.js';
 import {
   widthBucket, pressureFactor, roundPts, simplifyPts, hitTestSweep, eraseStrokePart,
-  insideLasso, bbox, transformItem, shapePolylines, hitTest, OBJECT_TYPES, inactiveIds, layerUsable, noteAttached, displayColor, inkTheme,
+  insideLasso, bbox, transformItem, shapePolylines, hitTest, OBJECT_TYPES, inactiveIds, layerUsable, noteAttached, displayColor, inkTheme, SOFT_FILL,
 } from './ink.js';
 import { uid, dist, now } from './util.js';
 import { expandGroups, cloneItems } from './arrange.js';
@@ -630,7 +630,7 @@ class ShapeTool {
 
   begin(c, ev) {
     const cfg = settings.get('shape');
-    c.kind = cfg.kind; c.color = cfg.color; c.width = cfg.width;
+    c.kind = cfg.kind; c.color = cfg.color; c.width = cfg.width; c.fill = cfg.fill && cfg.fill !== 'none' && (cfg.kind === 'rect' || cfg.kind === 'ellipse') ? cfg.fill : null;
     const p = this.ctl.toPage(c.page, ev.sx, ev.sy);
     c.x1 = p.x; c.y1 = p.y; c.x2 = p.x; c.y2 = p.y;
     this.ctl.viewer.liveCanvas.style.mixBlendMode = 'normal';
@@ -645,7 +645,7 @@ class ShapeTool {
   }
 
   shape(c) {
-    return { id: uid('sh'), t: 'sh', kind: c.kind, c: c.color, w: c.width, x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2, ...(c.rt ? { rt: c.rt } : {}) };
+    return { id: uid('sh'), t: 'sh', kind: c.kind, c: c.color, w: c.width, x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2, ...(c.fill ? { fill: c.fill } : {}), ...(c.rt ? { rt: c.rt } : {}) };
   }
 
   draw(c) {
@@ -653,6 +653,12 @@ class ShapeTool {
     v.clearLive();
     const p = v.pages[c.page];
     v.pageTransform(ctx, p);
+    if (c.fill) { // 채우기 미리 보기
+      const pl = shapePolylines(this.shape(c))[0];
+      ctx.save(); ctx.globalAlpha = c.fill === 'soft' ? SOFT_FILL : 1; ctx.fillStyle = displayColor(c.color);
+      ctx.beginPath(); ctx.moveTo(pl[0], pl[1]); for (let i = 2; i < pl.length; i += 2) ctx.lineTo(pl[i], pl[i + 1]); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
     ctx.strokeStyle = displayColor(c.color);
     ctx.lineWidth = c.width;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';

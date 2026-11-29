@@ -380,6 +380,7 @@ input[type=range] { accent-color: var(--accent); }
   .save-state span { display: none; } /* 점만 표시 (색으로 상태 구분) */
   .save-state[data-state="error"] span { display: inline; }
   .zoom-ctl { display: none; } /* 두 손가락으로 확대·축소 */
+  #btnPaper, #btnMask { display: none; } /* 휴대폰: 자리가 없어 설정 창에서 (흑백 반전·색 가리기) */
   .page-ind { padding: 6px 8px; font-size: 12px; }
 
   /* 도구 모음(아래 붙임): 화면 폭 전체. 다 안 들어가면 main.js layoutToolbar 가 여러 줄로 나눔 */
@@ -739,3 +740,18 @@ input[type=range] { accent-color: var(--accent); }
 .fb-presets button { min-width: 20px; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.15); }
 .fb-presets button.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--surface) inset; }
 #btnPaper.on { color: var(--accent); background: var(--accent-soft); }
+
+/* 색 가리기 */
+.mask-panel { position: absolute; z-index: 40; width: 270px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.mask-panel[hidden] { display: none; }
+.mask-panel .row { display: flex; align-items: center; justify-content: space-between; }
+.mask-colors { display: flex; flex-wrap: wrap; gap: 6px; }
+.mask-colors button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); background: var(--surface-2); border-radius: 999px; padding: 4px 10px 4px 6px; font-size: 13px; color: inherit; }
+.mask-colors button i { width: 14px; height: 14px; border-radius: 50%; display: inline-block; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+.mask-colors button.on { border-color: var(--accent); background: var(--accent-soft); font-weight: 700; }
+.mask-custom { font-size: 13px; display: flex; align-items: center; gap: 8px; }
+#btnMask.on { color: var(--accent); background: var(--accent-soft); }
+.typing-doc .mask-hit { color: transparent !important; background: #c9ced6; border-radius: 3px; }
+.typing-doc .mask-hit * { color: transparent !important; }
+.typing-doc .mask-hit:hover, .typing-doc .mask-hit:hover * { color: inherit !important; background: transparent; } /* 마우스를 올리면 살짝 보기 */
+#editor.paper-dark .typing-doc .mask-hit { background: #3a3f47; }
