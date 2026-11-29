@@ -743,13 +743,13 @@ async function openHwpDoc(meta) {
   fillHwpFonts();
   updateGlassInset();
   const { HwpSession } = await import('./hwp.js');
-  const { HwpInk } = await import('./hwp-ink.js');
+  const { HwpInk, HwpMask } = await import('./hwp-ink.js');
   const h = { session: null, ink: null, meta, dirty: false, saving: null, error: null, timer: 0 };
   hwp = h;
   try {
     h.session = await HwpSession.open(host.firstChild, bytes, {
       onChange: () => hwpChanged(h),
-      onState: () => { if (hwp === h) renderHwpBarSoon(); },
+      onState: () => { if (hwp === h) { renderHwpBarSoon(); h.mask?.schedule(); } },
       onShortcut: (cmd, check) => hwpShortcut(cmd, check),
       onError: (e) => console.error('[hwp]', e),
     });
@@ -762,7 +762,8 @@ async function openHwpDoc(meta) {
   }
   if (hwp !== h) { h.session.dispose(); return; } // 여는 사이 다른 문서로 바뀜
   h.ink = new HwpInk(host.firstChild, h.session, doc, { getPen: (mode) => settings.get(mode === 'hl' ? 'hl' : 'pen') });
-  h.session.onScale = () => { updateZoomLabel(); h.ink?.redraw(); };
+  h.mask = new HwpMask(host.firstChild, h.session, { isOn: () => settings.get('maskOn') && settings.get('maskColors').length > 0, cover: () => [201, 206, 214] });
+  h.session.onScale = () => { updateZoomLabel(); h.ink?.redraw(); h.mask?.schedule(); };
   if (meta.view?.hwpScale) h.session.setScale(meta.view.hwpScale);
   if (fresh) { h.dirty = true; await saveHwp(h); delete meta.source.fresh; store.patchDoc(meta.id, { source: meta.source }).catch(() => {}); }
   renderSaveState();
@@ -848,6 +849,7 @@ async function closeHwp() {
     }
   } catch { /* 표지는 없어도 됨 */ }
   h.ink?.dispose();
+  h.mask?.dispose();
   await h.session?.dispose();
   $('#viewport').appendChild($('#searchBar'));
   $('#hwpHost').hidden = true;
@@ -1291,6 +1293,7 @@ function applyMask() {
   if (viewer.pdf) viewer.rerenderAll(); // PDF 쪽 그림을 다시 그려 가림/되돌림
   viewer.requestInk();
   if (typing) typingMod.refreshMask(typing.ed.editor);
+  hwp?.mask?.schedule();
 }
 function renderMaskPanel() {
   const cols = settings.get('maskColors');

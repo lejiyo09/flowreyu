@@ -55,10 +55,25 @@ export function matchHex(hex) {
  */
 export function maskCanvas(canvas, cell, cover = [201, 206, 214]) {
   if (!mask.on) return 0;
-  const W = canvas.width, Hh = canvas.height;
-  if (!W || !Hh) return 0;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const img = ctx.getImageData(0, 0, W, Hh), d = img.data;
+  return maskOnto(canvas, canvas, cell, cover);
+}
+
+/**
+ * src 그림에서 가릴 색 부분을 찾아 dst 에 회색 칸으로 그림 (src 와 dst 가 같으면 그 자리에서 덮음).
+ * dst 가 다르면 dst 는 먼저 지움 — 한글 엔진 화면 위 가림 층처럼 원본을 고칠 수 없을 때.
+ */
+export function maskOnto(src, dst, cell, cover = [201, 206, 214]) {
+  const W = src.width, Hh = src.height;
+  const dctx = dst.getContext('2d');
+  if (dst !== src) dctx.clearRect(0, 0, dst.width, dst.height);
+  if (!mask.on || !W || !Hh) return 0;
+  let d;
+  try { d = src.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, W, Hh).data; } catch { d = null; }
+  if (!d) { // webgl 등 2d 로 못 읽는 캔버스: 복사해서 읽기
+    const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = Hh;
+    const t = tmp.getContext('2d', { willReadFrequently: true }); t.drawImage(src, 0, 0);
+    d = t.getImageData(0, 0, W, Hh).data;
+  }
   const cw = Math.ceil(W / cell), ch = Math.ceil(Hh / cell);
   const hit = new Uint8Array(cw * ch);
   let n = 0;
@@ -67,7 +82,7 @@ export function maskCanvas(canvas, cell, cover = [201, 206, 214]) {
     for (let x = 0; x < W; x++) {
       const i = row + x * 4;
       const r = d[i], g = d[i + 1], b = d[i + 2];
-      if (r > 235 && g > 235 && b > 235) continue; // 흰 바탕 빨리 건너뛰기
+      if (d[i + 3] < 40 || (r > 235 && g > 235 && b > 235)) continue; // 투명·흰 바탕 빨리 건너뛰기
       if (matchRgb(r, g, b)) { const k = cy + ((x / cell) | 0); if (!hit[k]) { hit[k] = 1; n++; } }
     }
   }
@@ -77,13 +92,14 @@ export function maskCanvas(canvas, cell, cover = [201, 206, 214]) {
   for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (hit[y * cw + x]) {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < ch && xx >= 0 && xx < cw) grow[yy * cw + xx] = 1; }
   }
-  ctx.fillStyle = `rgb(${cover.join(',')})`;
+  const kx = dst.width / W, ky = dst.height / Hh;
+  dctx.fillStyle = `rgb(${cover.join(',')})`;
   for (let y = 0; y < ch; y++) {
     let x = 0;
     while (x < cw) {
       if (!grow[y * cw + x]) { x++; continue; }
       let e = x; while (e < cw && grow[y * cw + e]) e++;
-      ctx.fillRect(x * cell, y * cell, (e - x) * cell, cell);
+      dctx.fillRect(x * cell * kx, y * cell * ky, (e - x) * cell * kx, cell * ky);
       x = e;
     }
   }

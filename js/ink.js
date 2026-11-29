@@ -13,7 +13,7 @@
 
 //  check  : {id, t:'cl', x, y, w, fs, c, rows:[{text, done}]}          (체크리스트, 높이는 줄 수로 계산)
 //  table  : {id, t:'tb', x, y, w, h, fs, cells:[[text]]}             (표, 행·열은 cells 크기, 첫 행은 머리글)
-//  filled : {id, t:'fp', c, op?(불투명도), pts:[x,y, x,y, ...]}        (채운 다각형 필기: 크롬북 갤러리에서 가져온 획. gallery.js)
+//  filled : {id, t:'fp', c, op?(불투명도), ow?(테두리 굵기: 회전한 채운 도형), pts:[x,y, x,y, ...]}        (채운 다각형 필기: 크롬북 갤러리에서 가져온 획. gallery.js)
 
 /** 지우개가 건드리지 않는 "개체" 종류 (설정의 "개체도 지우기"로 허용) */
 import { matchHex } from './colormask.js';
@@ -132,7 +132,8 @@ function computeBBox(item) {
       if (p[i] < minX) minX = p[i]; if (p[i] > maxX) maxX = p[i];
       if (p[i + 1] < minY) minY = p[i + 1]; if (p[i + 1] > maxY) maxY = p[i + 1];
     }
-    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    const pad = item.ow ? item.ow / 2 : 0;
+    return { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 };
   }
   if (item.t === 's') {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -280,6 +281,10 @@ export function drawItem(ctx, item, opts) {
     ctx.fillStyle = col; // 갤러리에서 가져온 필기도 흑백 반전에 따름
     ctx.fill(itemPath(item));
     ctx.restore();
+    if (item.ow) { // 회전한 채운 도형의 테두리 (불투명)
+      ctx.strokeStyle = col; ctx.lineWidth = item.ow; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.stroke(itemPath(item));
+    }
   } else if (item.t === 'ln') {
     drawLink(ctx, item);
   } else if (item.t === 'im') {
@@ -976,7 +981,7 @@ function scaleMove(item, m) {
     return { ...item, pts, w: item.w * s };
   }
   if (item.t === 'sh') return { ...item, x1: X(item.x1), y1: Y(item.y1), x2: X(item.x2), y2: Y(item.y2), w: item.w * s };
-  if (item.t === 'fp') { const pts = item.pts.map((v, i) => r2(i % 2 ? Y(v) : X(v))); return { ...item, pts }; }
+  if (item.t === 'fp') { const pts = item.pts.map((v, i) => r2(i % 2 ? Y(v) : X(v))); return { ...item, pts, ...(item.ow ? { ow: item.ow * s } : {}) }; }
   if (item.t === 'tx') return { ...item, x: X(item.x), y: Y(item.y), fs: item.fs * s };
   if (item.t === 'ln' || item.t === 'im') return { ...item, x: X(item.x), y: Y(item.y), w: item.w * s, h: item.h * s };
   if (item.t === 'nt' || item.t === 'tb') return { ...item, x: X(item.x), y: Y(item.y), w: item.w * s, h: item.h * s, fs: item.fs * s };
@@ -1009,11 +1014,12 @@ function rotateItem(item, r, cx, cy) {
     }
     // 사각형·타원 → 같은 모양의 펜 획 (도형은 기울어진 상태를 저장할 수 없음). 꽉 채운 도형은 채운 다각형으로
     const pl = shapePolylines(item)[0];
-    if (item.fill === 'solid') {
+    if (item.fill === 'solid' || item.fill === 'soft') { // 채운 도형 → 테두리 있는 채운 다각형 (반투명도 그대로)
       const fpts = [];
       for (let i = 0; i < pl.length; i += 2) { const [x, y] = R(pl[i], pl[i + 1]); fpts.push(r2(x), r2(y)); }
-      const { kind: _k, x1: _a, y1: _b, x2: _c, y2: _d, fill: _f, w: _w, ...rest0 } = item;
-      return { ...rest0, t: 'fp', pts: fpts, op: 1 };
+      if (fpts.length > 4 && fpts[0] === fpts[fpts.length - 2] && fpts[1] === fpts[fpts.length - 1]) fpts.splice(-2); // 닫는 점 중복 빼기
+      const { kind: _k, x1: _a, y1: _b, x2: _c, y2: _d, fill: _f, w, ...rest0 } = item;
+      return { ...rest0, t: 'fp', pts: fpts, ...(item.fill === 'soft' ? { op: SOFT_FILL } : {}), ow: w };
     }
     const pts = [];
     for (let i = 0; i < pl.length; i += 2) { const [x, y] = R(pl[i], pl[i + 1]); pts.push(r2(x), r2(y), 0.5); }
@@ -1074,7 +1080,8 @@ function sanitizeItem0(raw) {
   if (raw.t === 'fp') {
     if (!Array.isArray(raw.pts) || raw.pts.length < 6 || raw.pts.length % 2 !== 0 || !raw.pts.every(fin)) return null;
     const op = fin(raw.op) && raw.op > 0 && raw.op < 1 ? { op: raw.op } : {};
-    return { id, t: 'fp', c, ...op, pts: raw.pts, ...cleanRt(raw.rt) };
+    const ow = fin(raw.ow) && raw.ow > 0 && raw.ow < 100 ? { ow: raw.ow } : {};
+    return { id, t: 'fp', c, ...op, ...ow, pts: raw.pts, ...cleanRt(raw.rt) };
   }
   if (raw.t === 'im') {
     if (![raw.x, raw.y, raw.w, raw.h].every(fin) || raw.w <= 0 || raw.h <= 0 || typeof raw.blob !== 'string') return null;

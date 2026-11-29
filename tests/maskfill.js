@@ -46,6 +46,11 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.waitForTimeout(250);
   check('filled shape selectable by tapping inside', await E(() => __flexnote.tools.selection?.ids.size === 1));
   await page.keyboard.press('Escape');
+  // 회전해도 채우기·테두리 유지 (반투명 포함)
+  const rot = await E(async () => { const m = await import('./js/ink.js'); const it = __flexnote.state.doc.items(0).find((x) => x.fill === 'soft'); return m.transformItem(it, { s: 1, ox: 0, oy: 0, dx: 0, dy: 0, r: 0.6, cx: 320, cy: 190 }); });
+  check('rotating a translucent filled shape keeps fill and border', rot.t === 'fp' && rot.op > 0.2 && rot.op < 0.4 && rot.ow === 2 && rot.pts.length > 40, JSON.stringify({ t: rot.t, op: rot.op, ow: rot.ow }));
+  const rot2 = await E(async () => { const m = await import('./js/ink.js'); const it = __flexnote.state.doc.items(0).find((x) => x.fill === 'solid'); return m.transformItem(it, { s: 1, ox: 0, oy: 0, dx: 0, dy: 0, r: 0.3, cx: 170, cy: 185 }); });
+  check('rotating a solid filled shape keeps fill and border', rot2.t === 'fp' && !rot2.op && rot2.ow === 2);
   // PDF 내보내기에 채우기
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnExport')]);
   const out = h.S + '/fill-export.pdf';
@@ -109,6 +114,34 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await E(() => __flexnote.settings.set('maskOn', false));
   await page.waitForTimeout(200);
   check('typing: mask off shows text again', (await E(() => document.querySelectorAll('.typing-doc .mask-hit').length)) === 0);
+
+  // ── 한글 문서 글 가리기 (엔진 화면 위 가림 층) ──
+  await page.click('#btnBack');
+  await page.waitForSelector('#library:not([hidden])');
+  await page.click('#btnNewNote');
+  await page.click('#nnType button[value=typing]');
+  await page.selectOption('#nnTFormat', 'hwp5');
+  await page.click('#newNoteDlg button[value=ok]');
+  await page.waitForFunction(() => __flexnote.hwp?.session, null, { timeout: 30000 });
+  await page.waitForTimeout(1000);
+  const hb = await page.locator('#hwpHost').boundingBox();
+  await page.mouse.click(hb.x + hb.width / 2, hb.y + 160);
+  await page.waitForTimeout(300);
+  await E(() => __flexnote.hwp.session.setFormat('color', '#e53935')); // 커서: 다음에 칠 글자 색
+  await E(() => __flexnote.hwp.session.setFormat('size', 20));
+  await page.keyboard.type('빨간글씨빨간글씨빨간글씨');
+  await E(() => __flexnote.hwp.session.settle());
+  await page.keyboard.press('End');
+  await page.waitForTimeout(500);
+  const maskPx = () => E(() => { const cv = document.querySelector('.hwp-mask'); if (!cv || cv.hidden) return 0; const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let n = 0; for (let i = 3; i < d.length; i += 16) if (d[i] > 200) n++; return n; });
+  check('한글: nothing covered while hiding is off', (await maskPx()) === 0);
+  await E(() => { __flexnote.settings.set('maskColors', ['#e53935']); __flexnote.settings.set('maskOn', true); });
+  await page.waitForTimeout(1000);
+  const covered = await maskPx();
+  check('한글: red text covered by the overlay', covered > 50, String(covered));
+  await E(() => __flexnote.settings.set('maskOn', false));
+  await page.waitForTimeout(800);
+  check('한글: overlay cleared when hiding is off', (await maskPx()) === 0);
 
   const errs = logs.filter((l) => l.startsWith('[pageerror]'));
   check('no page errors', !errs.length, errs.join('\n'));

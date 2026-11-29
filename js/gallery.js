@@ -261,7 +261,11 @@ export function outlinePolygon(pts, r) {
 
 /** 우리 필기 객체 → 다각형 목록 [{pts, c, op}] (페이지 좌표). 필기가 아닌 객체는 [] */
 export function itemPolygons(it) {
-  if (it.t === 'fp') return [{ pts: it.pts, c: it.c, op: it.op ?? 1 }];
+  if (it.t === 'fp') {
+    const out = [{ pts: it.pts, c: it.c, op: it.op ?? 1 }];
+    if (it.ow) { const pl = [...it.pts, it.pts[0], it.pts[1]]; out.push({ pts: outlinePolygon(pl, new Array(pl.length / 2).fill(it.ow / 2)), c: it.c, op: 1 }); } // 회전한 채운 도형의 테두리
+    return out;
+  }
   if (it.t === 's') {
     const xy = [];
     for (let i = 0; i < it.pts.length; i += 3) xy.push(it.pts[i], it.pts[i + 1]);

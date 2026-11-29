@@ -732,7 +732,7 @@ input[type=range] { accent-color: var(--accent); }
 #editor.paper-dark .typing-doc hr { border-color: #777; }
 #editor.paper-dark .typing-page .pg-num, #editor.paper-dark .typing-page .pg-head { color: #bbb; }
 /* 한글 문서: 엔진 화면을 밝기만 뒤집음 */
-#editor.paper-dark .hwp-root canvas:not(.hwp-ink) { filter: invert(1) hue-rotate(180deg); }
+#editor.paper-dark .hwp-root canvas:not(.hwp-ink) { filter: invert(1) hue-rotate(180deg); } /* 가림 층도 함께 뒤집혀 회색 칸이 어두운 회색이 됨 */
 #editor.paper-dark .hwp-host { background: #2a2d33; }
 
 /* 글자색 프리셋 (Ctrl+K) */
@@ -755,3 +755,5 @@ input[type=range] { accent-color: var(--accent); }
 .typing-doc .mask-hit * { color: transparent !important; }
 .typing-doc .mask-hit:hover, .typing-doc .mask-hit:hover * { color: inherit !important; background: transparent; } /* 마우스를 올리면 살짝 보기 */
 #editor.paper-dark .typing-doc .mask-hit { background: #3a3f47; }
+.hwp-mask { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; }
+.hwp-mask[hidden] { display: none; }

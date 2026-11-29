@@ -176,3 +176,52 @@ export class HwpInk {
     this.canvas.remove();
   }
 }
+
+/**
+ * 한글 문서 색 가리기: 엔진은 화면(캔버스)을 계속 다시 그리므로 그 그림을 고치지 않고,
+ * 위에 투명한 가림 층을 얹어 화면이 바뀔 때마다(스크롤·확대·편집) 고른 색 부분을 회색 칸으로 덮는다.
+ */
+export class HwpMask {
+  constructor(host, session, { isOn, cover }) {
+    this.host = host; this.session = session; this.isOn = isOn; this.cover = cover;
+    const cv = this.canvas = document.createElement('canvas');
+    cv.className = 'hwp-mask';
+    host.appendChild(cv);
+    this.timers = [];
+    this.onAny = () => this.schedule();
+    this.ro = new ResizeObserver(this.onAny);
+    this.ro.observe(host);
+    host.addEventListener('scroll', this.onAny, { capture: true, passive: true });
+    host.addEventListener('pointerup', this.onAny, true);
+    host.addEventListener('keyup', this.onAny, true);
+    this.schedule();
+  }
+  /** 엔진이 다시 그릴 시간을 두고 몇 번 갱신 (그리기가 비동기라서) */
+  schedule() {
+    for (const t of this.timers) clearTimeout(t);
+    this.timers = [60, 220, 600].map((ms) => setTimeout(() => this.paint(), ms));
+  }
+  engineCanvas() {
+    return [...this.host.querySelectorAll('canvas')].find((c) => !c.classList.contains('hwp-ink') && !c.classList.contains('hwp-mask') && c.width > 50 && c.height > 50) || null;
+  }
+  async paint() {
+    const cv = this.canvas, src = this.engineCanvas();
+    if (!src || !this.isOn()) { cv.width = cv.width; cv.hidden = true; return; } // 지움
+    cv.hidden = false;
+    const r = src.getBoundingClientRect(), hr = this.host.getBoundingClientRect();
+    cv.style.left = r.left - hr.left + 'px'; cv.style.top = r.top - hr.top + 'px';
+    cv.style.width = r.width + 'px'; cv.style.height = r.height + 'px';
+    if (cv.width !== src.width || cv.height !== src.height) { cv.width = src.width; cv.height = src.height; }
+    const { maskOnto } = await import('./colormask.js');
+    const k = src.width / Math.max(1, r.width); // 캔버스 px / CSS px
+    maskOnto(src, cv, Math.max(3, Math.round(k * 4 * (this.session.scale || 1))), this.cover());
+  }
+  dispose() {
+    for (const t of this.timers) clearTimeout(t);
+    this.ro.disconnect();
+    this.host.removeEventListener('scroll', this.onAny, { capture: true });
+    this.host.removeEventListener('pointerup', this.onAny, true);
+    this.host.removeEventListener('keyup', this.onAny, true);
+    this.canvas.remove();
+  }
+}

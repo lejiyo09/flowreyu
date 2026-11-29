@@ -69,6 +69,11 @@ export async function exportAnnotatedPdf(pdfBytes, pageTransforms, getItems, onP
         ops.push(pushGraphicsState(), setGraphicsState(alphaGs.get(op)), setFillingRgbColor(r, g, b), moveTo(it.pts[0], it.pts[1]));
         for (let k = 2; k < it.pts.length; k += 2) ops.push(lineTo(it.pts[k], it.pts[k + 1]));
         ops.push(closePath(), fill(), popGraphicsState());
+        if (it.ow) { // 회전한 채운 도형의 테두리
+          ops.push(setGraphicsState(gsNormal), setStrokingRgbColor(r, g, b), setLineCap(LineCapStyle.Round), setLineJoin(LineJoinStyle.Round), setLineWidth(it.ow), moveTo(it.pts[0], it.pts[1]));
+          for (let k = 2; k < it.pts.length; k += 2) ops.push(lineTo(it.pts[k], it.pts[k + 1]));
+          ops.push(closePath(), stroke());
+        }
         continue;
       }
       if (it.t === 'ln') { addLinkAnnot(pdf, pages, page, inv, it); continue; }
