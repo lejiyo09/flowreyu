@@ -11,7 +11,7 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.reload();
   await page.waitForTimeout(400);
   const g = await page.evaluate(() => __flexnote.settings.get('gestures'));
-  check('migrates old on/off settings', g.penHold === 'none' && g.penTripleTap === 'none' && g.twoFingerTap === 'none' && g.penButton === 'eraserHold' && g.threeFingerTap === 'redo' && g.fingerHold === 'none', JSON.stringify(g));
+  check('migrates old on/off settings', g.penHold === 'none' && g.penTripleTap === 'none' && g.twoFingerTap === 'none' && g.penButton === 'eraserHold' && g.threeFingerTap === 'redo' && g.fingerHold === 'movePage', JSON.stringify(g));
   // sv3: 펜 두 번 탭에 지정해 둔 동작은 세 번 탭으로 옮겨짐
   await page.evaluate(() => localStorage.setItem('flexnote.settings.v1', JSON.stringify({ sv: 3, gestures: { penDoubleTap: 'undo' } })));
   await page.reload();

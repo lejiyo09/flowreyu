@@ -773,3 +773,14 @@ input[type=range] { accent-color: var(--accent); }
 .thumb-selbar[hidden] { display: none; }
 .thumb-selbar b { font-size: 12px; width: 100%; }
 #btnThumbSel.on { background: var(--accent-soft); color: var(--accent); }
+
+/* 노트 화면에서 쪽 꾹 눌러 끌어 옮기기 */
+.page-ghost { position: absolute; left: 0; top: 0; z-index: 30; pointer-events: none; border-radius: 6px; overflow: hidden; box-shadow: 0 10px 28px rgba(0,0,0,.35); outline: 2px solid var(--accent); opacity: .92; }
+.page-ghost canvas { display: block; }
+.page-ghost b { position: absolute; left: 4px; bottom: 4px; background: var(--accent); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 8px; }
+.page-drop-line { position: absolute; height: 6px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); pointer-events: none; z-index: 4; }
+.page.page-dragging { opacity: .4; }
+/* 쪽 패널 단추 줄: 좁은 패널에서도 '선택' 이 밖으로 삐져나오지 않게 */
+.thumbs-actions .btn { min-width: 0; padding-left: 8px; padding-right: 8px; }
+.thumbs-actions #btnAddPage span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thumbs-actions #btnThumbSel { flex: none; }

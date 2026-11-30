@@ -33,6 +33,7 @@ export const GESTURE_ACTIONS = [
   ['toggleRuler', '자 켜기/끄기'],
   ['toggleProt', '각도기 켜기/끄기'],
   ['thumbs', '페이지 목록 열기/닫기'],
+  ['movePage', '쪽 끌어 옮기기 (누른 채로 끌기)'],
   ['fitWidth', '폭 맞춤'],
 ];
 /** 제스처 목록: [키, 이름, 설명, 추가 동작] */
@@ -96,11 +97,11 @@ export const DEFAULTS = {
     penTripleTap: 'menu',
     twoFingerTap: 'undo',
     threeFingerTap: 'redo',
-    fingerHold: 'none',
+    fingerHold: 'movePage',
   },
 
   debug: false,
-  sv: 4, // 설정 버전 (기본값 변경 시 마이그레이션)
+  sv: 5, // 설정 버전 (기본값 변경 시 마이그레이션)
 };
 
 function merge(base, over) {
@@ -139,6 +140,12 @@ function migrate(saved) {
     const g = (saved.gestures = { ...(saved.gestures || {}) });
     if ('penDoubleTap' in g) { g.penTripleTap = g.penDoubleTap; delete g.penDoubleTap; }
     saved.sv = 4;
+  }
+  if (saved.sv < 5) {
+    // 손가락 꾹 누르기 기본값: 사용 안 함 → 쪽 끌어 옮기기
+    const g = (saved.gestures = { ...(saved.gestures || {}) });
+    if (!g.fingerHold || g.fingerHold === 'none') g.fingerHold = 'movePage';
+    saved.sv = 5;
   }
 }
 

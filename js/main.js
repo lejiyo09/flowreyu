@@ -2399,6 +2399,98 @@ async function movePages(order, pages, target) {
   const ok = await rearrangePages(order, `${pages.length}쪽 옮기는 중…`, target, thumbs.selMode || pages.length > 1 ? pages.map((_, k) => target + k) : null);
   if (ok) toast(pages.length > 1 ? `${pages.length}쪽을 ${target + 1}쪽 자리로 옮겼습니다` : `${pages[0] + 1}쪽을 ${target + 1}쪽 자리로 옮겼습니다`, { ms: 2200 });
 }
+// ── 노트 화면 어디서든: 쪽을 꾹 눌러(손가락 꾹 누르기 기본 · 펜 꾹 누르기에도 지정 가능) 그대로 끌어 옮기기 ──
+// 쪽 패널에서 여러 쪽을 골라 두었고 그중 하나를 누르면 고른 쪽 전부를 옮김
+let pageDrag = null;
+function startPageDrag(sx, sy, source = '') {
+  if (pageDrag || viewer.surface || !state.doc || viewer.pages.length < 2) return false;
+  const hit = viewer.pageAtScreen(sx, sy, true);
+  if (!hit) return false;
+  const kind = /finger/.test(source) ? 'touch' : /pen/.test(source) ? 'pen' : '';
+  const pages = thumbs.sel.has(hit.page) && thumbs.sel.size > 1 ? [...thumbs.sel].sort((a, b) => a - b) : [hit.page];
+  const vp = $('#viewport'), world = $('#world');
+  // 손가락 아래 따라다니는 작은 쪽 그림
+  const ghost = document.createElement('div');
+  ghost.className = 'page-ghost';
+  const p0 = viewer.pages[hit.page], gw = 96, gh = Math.round(gw * p0.h / p0.w);
+  const gc = document.createElement('canvas');
+  gc.width = gw * 2; gc.height = gh * 2; gc.style.width = gw + 'px'; gc.style.height = gh + 'px';
+  const gx = gc.getContext('2d');
+  gx.fillStyle = '#fff'; gx.fillRect(0, 0, gc.width, gc.height);
+  const base = p0.el.querySelector('canvas.pdf-base') || p0.el.querySelector('canvas');
+  try { if (base?.width) gx.drawImage(base, 0, 0, gc.width, gc.height); } catch {}
+  const tag = document.createElement('b');
+  tag.textContent = pages.length > 1 ? `${pages.length}쪽` : `${hit.page + 1}쪽`;
+  ghost.append(gc, tag);
+  vp.appendChild(ghost);
+  const line = document.createElement('div');
+  line.className = 'page-drop-line';
+  world.appendChild(line);
+  for (const k of pages) viewer.pages[k].el.classList.add('page-dragging');
+  navigator.vibrate?.(15);
+  const d = (pageDrag = { pages, ghost, line, sx, sy, k: -1, raf: 0, kind });
+  const place = () => {
+    ghost.style.transform = `translate(${d.sx - gw / 2}px, ${d.sy - gh - 18}px)`;
+    // 끼워 넣을 자리: 가운데가 손가락보다 위에 있는 쪽 수
+    const w = viewer.toWorld(d.sx, d.sy), P = viewer.pages;
+    let k = 0;
+    while (k < P.length && P[k].y + P[k].h / 2 < w.y) k++;
+    d.k = k;
+    const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k)];
+    const y = k === 0 ? P[0].y - 8 : k === P.length ? a.y + a.h + 8 : (a.y + a.h + b.y) / 2;
+    const ref = P[Math.min(P.length - 1, k)];
+    Object.assign(line.style, { left: ref.x - 10 + 'px', top: y - 3 + 'px', width: ref.w + 20 + 'px' });
+  };
+  const tick = () => { // 화면 위·아래 가장자리에 가면 저절로 넘김
+    d.raf = 0;
+    const edge = 70, top = viewer.insetTop || 0;
+    let v = 0;
+    if (d.sy < top + edge) v = (top + edge - d.sy) / edge;
+    else if (d.sy > viewer.vh - edge) v = -(d.sy - (viewer.vh - edge)) / edge;
+    if (v) {
+      viewer.setCamera(viewer.cam.tx, viewer.cam.ty + Math.max(-1, Math.min(1, v)) * 18, viewer.cam.z);
+      place();
+    }
+    if (pageDrag === d) d.raf = requestAnimationFrame(tick);
+  };
+  const ok = (e) => !d.kind || e.pointerType === d.kind || (d.kind === 'pen' && e.pointerType === 'mouse');
+  const move = (e) => {
+    if (!ok(e)) return;
+    const s = viewer.clientToScreen(e.clientX, e.clientY);
+    d.sx = s.x; d.sy = s.y;
+    place();
+    e.preventDefault(); e.stopPropagation();
+  };
+  const end = (e, cancel) => {
+    if (e && !ok(e)) return;
+    e?.stopPropagation?.();
+    window.removeEventListener('pointermove', move, true);
+    window.removeEventListener('pointerup', up, true);
+    window.removeEventListener('pointercancel', cancelEv, true);
+    window.removeEventListener('keydown', key, true);
+    cancelAnimationFrame(d.raf);
+    ghost.remove(); line.remove();
+    for (const k of pages) viewer.pages[k]?.el.classList.remove('page-dragging');
+    pageDrag = null;
+    if (cancel || d.k < 0) return;
+    const rest = viewer.pages.map((_, i) => i).filter((i) => !pages.includes(i));
+    const target = rest.filter((i) => i < d.k).length;
+    const order = [...rest.slice(0, target), ...pages, ...rest.slice(target)];
+    if (order.every((v, i) => v === i)) return; // 제자리
+    movePages(order, pages, target);
+  };
+  const up = (e) => end(e, false);
+  const cancelEv = (e) => end(e, true);
+  const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); end(null, true); } };
+  window.addEventListener('pointermove', move, true);
+  window.addEventListener('pointerup', up, true);
+  window.addEventListener('pointercancel', cancelEv, true);
+  window.addEventListener('keydown', key, true);
+  place();
+  d.raf = requestAnimationFrame(tick);
+  toast('끌어서 옮길 자리에 놓으세요 (Esc: 취소)', { ms: 1400 });
+  return true;
+}
 function renderThumbSel(sel) {
   const bar = $('#thumbSelBar'), n = sel.size;
   bar.hidden = !n && !thumbs.selMode;
@@ -4454,6 +4546,7 @@ function runAction(action, sx, sy, source) {
     case 'toggleRuler': $('#btnRuler').click(); break;
     case 'toggleProt': $('#btnProt').click(); break;
     case 'thumbs': $('#btnThumbs').click(); break;
+    case 'movePage': if (!startPageDrag(sx, sy, source)) brief('여기서는 쪽을 옮길 수 없습니다'); break;
     case 'fitWidth': viewer.fitWidth(); showZoomBadge(); break;
     default: break;
   }
