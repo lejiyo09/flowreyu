@@ -757,3 +757,19 @@ input[type=range] { accent-color: var(--accent); }
 #editor.paper-dark .typing-doc .mask-hit { background: #3a3f47; }
 .hwp-mask { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; }
 .hwp-mask[hidden] { display: none; }
+.gif-layer { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; }
+.gif-layer img { position: absolute; display: block; }
+
+/* 쪽 패널: 여러 쪽 선택·꾹 눌러 끌어 옮기기 */
+.thumbs-list { position: relative; }
+.thumb { position: relative; }
+.thumb .tsel { display: none; position: absolute; top: 6px; right: 10px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.25); box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.thumbs.sel-mode .thumb .tsel, .thumb.sel .tsel { display: block; }
+.thumb.sel .tsel { background: var(--accent); }
+.thumb.sel .tcv { outline: 3px solid var(--accent); outline-offset: 1px; }
+.thumb.dragging { opacity: .45; }
+.thumb-drop { position: absolute; left: 8px; right: 8px; height: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; z-index: 5; }
+.thumb-selbar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.thumb-selbar[hidden] { display: none; }
+.thumb-selbar b { font-size: 12px; width: 100%; }
+#btnThumbSel.on { background: var(--accent-soft); color: var(--accent); }

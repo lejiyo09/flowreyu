@@ -682,7 +682,7 @@ export class Viewer extends Emitter {
         if (moving) {
           const { s, ox, oy, dx, dy, r, cx, cy } = sel.m;
           // 회전 중: 상자 모양 개체는 똑바로 선 채 중심만 돌므로 확정 결과를 그대로 그린다
-          if (r && OBJECT_TYPES.has(it.t)) { drawItem(ctx, transformItem(it, sel.m)); continue; }
+          if (r && OBJECT_TYPES.has(it.t)) { drawItem(ctx, transformItem(it, sel.m), { moving: true }); continue; } // 옮기는 중엔 GIF 도 캔버스에 (첫 장면)
           ctx.save();
           if (r) { ctx.translate(cx, cy); ctx.rotate(r); ctx.translate(-cx, -cy); }
           ctx.translate(ox + dx, oy + dy);

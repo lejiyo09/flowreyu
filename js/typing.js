@@ -544,6 +544,13 @@ function applyPageStyle(host, g) {
 /** 그림 파일 → data URL (긴 변 1600px 이하로 줄임: 문서 저장이 무거워지지 않게) */
 export async function imageToDataUrl(file, max = 1600) {
   const bmp = await createImageBitmap(file);
+  if (file.type === 'image/gif' && file.size <= 12 * 1024 * 1024) { // 움직이는 GIF 는 다시 그리지 않고 그대로 (다시 그리면 멈춘 그림이 됨)
+    const w = bmp.width, h = bmp.height;
+    bmp.close?.();
+    const src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(file); });
+    const k = Math.min(1, max / Math.max(w, h));
+    return { src, w: Math.round(w * k), h: Math.round(h * k) };
+  }
   const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);

@@ -155,8 +155,15 @@ async function renderItemImage(pdf, it) {
 async function embedAttachedImage(pdf, it, getBlob) {
   const rec = getBlob ? await getBlob(it.blob).catch(() => null) : null;
   if (!rec) return null;
-  const bytes = await rec.data.arrayBuffer();
-  const img = rec.data.type === 'image/jpeg' ? await pdf.embedJpg(bytes) : await pdf.embedPng(bytes);
+  let data = rec.data;
+  if (!/^image\/(png|jpeg)$/.test(data.type)) { // GIF 등: PDF 는 움직일 수 없으므로 첫 장면을 PNG 로
+    const bmp = await createImageBitmap(data);
+    const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+    c.getContext('2d').drawImage(bmp, 0, 0); bmp.close?.();
+    data = await new Promise((r) => c.toBlob(r, 'image/png'));
+  }
+  const bytes = await data.arrayBuffer();
+  const img = data.type === 'image/jpeg' ? await pdf.embedJpg(bytes) : await pdf.embedPng(bytes);
   return { img, box: { x: it.x, y: it.y, w: it.w, h: it.h } };
 }
 
@@ -194,6 +201,15 @@ export async function exportSurfacePdf(sheets, getItems, onProgress, opts) {
 }
 
 /** 빈 노트 PDF 만들기 */
+/** 크기가 제각각인 빈 쪽들로 PDF (그림 열기: 그림마다 한 쪽). sizes: [[w,h], ...] (pt) */
+export async function createSizedPdf(sizes, title = '그림') {
+  const pdf = await PDFDocument.create();
+  for (const [w, h] of sizes) pdf.addPage([w, h]);
+  pdf.setTitle(title);
+  pdf.setProducer('FlexNote');
+  return pdf.save();
+}
+
 export async function createBlankPdf(pageCount, template, size = 'A4') {
   const pdf = await PDFDocument.create();
   const [W, H] = PAGE_SIZES[size] || PAGE_SIZES.A4;
@@ -218,6 +234,21 @@ export async function insertPdfPages(bytes, index, srcBytes) {
   const pages = await pdf.copyPages(src, src.getPageIndices());
   pages.forEach((pg, k) => pdf.insertPage(Math.min(index + k, pdf.getPageCount()), pg));
   return pdf.save({ useObjectStreams: true });
+}
+
+/**
+ * 페이지 순서 다시 짜기: order = 새 순서의 옛 페이지 번호 목록 (빠진 번호는 삭제, 같은 번호가 두 번이면 복제)
+ * 원본 페이지를 그대로 복사 (글자·그림·링크 유지)
+ */
+export async function reorderPdf(bytes, order) {
+  if (!order.length) throw new Error('페이지가 하나는 있어야 합니다');
+  const src = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  const out = await PDFDocument.create();
+  const pages = await out.copyPages(src, order);
+  for (const pg of pages) out.addPage(pg);
+  const t = src.getTitle(); if (t) out.setTitle(t);
+  out.setProducer('FlexNote');
+  return out.save({ useObjectStreams: true });
 }
 
 /** index 페이지 삭제 */

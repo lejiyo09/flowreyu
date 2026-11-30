@@ -69,7 +69,7 @@
   <header class="lib-head">
     <div class="brand"><img src="icons/icon.svg" alt="" width="30" height="30"><span>FlexNote</span></div>
     <div class="lib-actions">
-      <button class="btn primary" id="btnOpenPdf" title="PDF · Word(.docx) 파일 열기 (여러 개 가능)"><svg><use href="#i-file"/></svg><span>파일 열기</span></button>
+      <button class="btn primary" id="btnOpenPdf" title="PDF · Word · 한글 · 그림 파일 열기 (여러 개 가능)"><svg><use href="#i-file"/></svg><span>파일 열기</span></button>
       <button class="btn" id="btnNewNote"><svg><use href="#i-note"/></svg><span>새 노트</span></button>
       <button class="btn" id="btnNewFolder" title="새 폴더"><svg><use href="#i-folder"/></svg><span>새 폴더</span></button>
       <button class="btn" id="btnLibEdit" title="노트 이름 바꾸기·사본·삭제"><svg><use href="#i-pen"/></svg><span>편집</span></button>
@@ -224,6 +224,17 @@
       <div class="thumbs-actions">
         <button class="btn sm" id="btnAddPage" title="현재 페이지 뒤에 빈 페이지 추가"><svg><use href="#i-plus"/></svg><span>페이지 추가</span></button>
         <button class="icon-btn sm" id="btnDelPage" title="현재 페이지 삭제"><svg><use href="#i-trash"/></svg></button>
+        <button class="btn sm" id="btnThumbSel" title="여러 쪽 선택 (Ctrl/Shift+클릭도 됨) · 쪽을 꾹 눌러 끌면 순서 바꾸기">선택</button>
+      </div>
+      <div class="thumb-selbar" id="thumbSelBar" hidden>
+        <b id="tsCount"></b>
+        <button class="btn sm" data-ts="first" title="선택한 쪽을 맨 앞으로">맨 앞</button>
+        <button class="btn sm" data-ts="last" title="선택한 쪽을 맨 뒤로">맨 뒤</button>
+        <button class="btn sm" data-ts="dup" title="선택한 쪽 복제 (필기 포함, 바로 뒤에)">복제</button>
+        <button class="btn sm" data-ts="pdf" title="선택한 쪽만 PDF 로 내보내기 (필기 포함)">PDF</button>
+        <button class="btn sm danger" data-ts="del" title="선택한 쪽 삭제">삭제</button>
+        <button class="btn sm" data-ts="all" title="모두 선택">전체</button>
+        <button class="btn sm" data-ts="none" title="선택 해제">해제</button>
       </div>
       <div class="thumbs-list" id="thumbList"></div>
     </aside>
@@ -746,8 +757,15 @@
     <footer class="dlg-foot"><button class="btn" value="cancel">취소</button><button class="btn primary" value="ok">넣기</button></footer>
   </form>
 </dialog>
+<dialog id="imgOpenDlg" class="dlg small-dlg">
+  <form method="dialog" class="dlg-inner">
+    <header class="dlg-head"><h2>그림 열기 · <span id="ioCount"></span></h2><button class="icon-btn" value="cancel" title="닫기"><svg><use href="#i-close"/></svg></button></header>
+    <div class="dlg-body"><p>여러 그림을 어떻게 열까요?</p></div>
+    <footer class="dlg-foot"><button class="btn" value="each">각각 다른 노트로</button><button class="btn primary" value="one">한 노트에 이어서 (그림마다 한 쪽)</button></footer>
+  </form>
+</dialog>
 <input type="file" id="hwpImageInput" accept="image/png,image/jpeg" hidden>
-<input type="file" id="fileInput" accept="application/pdf,.pdf,.docx,.doc,.hwp,.hwpx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
+<input type="file" id="fileInput" accept="application/pdf,.pdf,.docx,.doc,.hwp,.hwpx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*,.heic,.heif" multiple hidden>
 <input type="file" id="insertPdfInput" accept="application/pdf,.pdf" hidden>
 <input type="file" id="typingImageInput" accept="image/*" hidden>
 <input type="file" id="imageInput" accept="image/*" hidden>

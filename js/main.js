@@ -18,11 +18,11 @@ import { FONTS, MARGINS, DEFAULT_PAGE, pageGeom } from './typing-page.js';
 import { groupItems, ungroupItems, groupInfo, reorder, alignItems, selectionUnits, nudgeItems, cloneItems } from './arrange.js';
 import { ScrollEngine, contentBottom } from './scroll-engine.js';
 import { uid, debounce, formatBytes, formatDate, escapeHtml, clamp, rectsIntersect } from './util.js';
-import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS, NOTE_PAD, TEXT_LINE, noteIconRect, noteFoldButton, noteDeleteButton, noteAttached, noteHandle, noteTextTop, noteTextBottom, noteResizeHandle, noteMinSize, bbox, checkHeight, tableCtlSize, tableAddRowBtn, tableAddColBtn, tableResizeHandle, tableMinSize, objHandle, objDeleteButton, objBarH, transformItem, drawItem, isHighlighter, foldHidden, layerSorted, layerUsable, layerHidden, setLayerState, layerOf, DEFAULT_LAYER, checkRowAt, checkBox, checkRowH, cellAt, cellRect, tableSize, hitTest, linkHit, inactiveIds, inkTheme } from './ink.js';
+import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS, NOTE_PAD, TEXT_LINE, noteIconRect, noteFoldButton, noteDeleteButton, noteAttached, noteHandle, noteTextTop, noteTextBottom, noteResizeHandle, noteMinSize, bbox, checkHeight, tableCtlSize, tableAddRowBtn, tableAddColBtn, tableResizeHandle, tableMinSize, objHandle, objDeleteButton, objBarH, transformItem, drawItem, isHighlighter, foldHidden, layerSorted, layerUsable, layerHidden, setLayerState, layerOf, DEFAULT_LAYER, checkRowAt, checkBox, checkRowH, cellAt, cellRect, tableSize, hitTest, linkHit, inactiveIds, inkTheme, gifOverlay } from './ink.js';
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.1';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
@@ -110,7 +110,10 @@ const app = {
 app.guides = new Guides(viewer, $('#cvGuide'));
 const tools = new ToolController(viewer, app);
 const input = new InputRouter(viewer, tools, app);
-const thumbs = new ThumbPanel($('#thumbs'), $('#thumbList'), viewer, (i) => { viewer.goToPage(i); });
+const thumbs = new ThumbPanel($('#thumbs'), $('#thumbList'), viewer, (i) => { viewer.goToPage(i); }, {
+  onMove: (order, pages, target) => movePages(order, pages, target),
+  onSelect: (sel) => renderThumbSel(sel),
+});
 const dbg = new InputDebugger($('#debugPanel'));
 dbg.onClose = () => settings.set('debug', false);
 dbg.onToast = toast;
@@ -534,7 +537,9 @@ async function importGalleryInk(meta, blob) {
 }
 
 const extOf = (f) => (f.name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
-const OPENABLE = (f) => ['pdf', 'docx', 'doc', 'hwp', 'hwpx'].includes(extOf(f)) || /pdf$/i.test(f.type);
+const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'heic', 'heif', 'avif'];
+const isImageFile = (f) => /^image\//.test(f.type) || IMAGE_EXT.includes(extOf(f));
+const OPENABLE = (f) => ['pdf', 'docx', 'doc', 'hwp', 'hwpx'].includes(extOf(f)) || /pdf$/i.test(f.type) || isImageFile(f);
 
 /** 아직 직접 열 수 없는 형식: 이유와 대안을 알림 (조용히 무시하지 않음) */
 function unsupportedFile(f) {
@@ -590,8 +595,52 @@ async function importHwpFile(file) {
   return id;
 }
 
+/**
+ * 그림 → 페이지 노트: 그림마다 한 쪽(폭 A4, 높이는 그림 비율), 그 쪽을 그림으로 채움 (원본 그대로 보관 — GIF 는 움직임)
+ * 그 위에 필기·확대·PDF 내보내기 모두 보통 노트처럼
+ */
+async function createImageNote(files, name) {
+  const W = 595.28;
+  const prepared = [];
+  for (const f of files) {
+    let bmp;
+    try { bmp = await createImageBitmap(f); } catch { throw new Error(`"${f.name}" 은(는) 이 브라우저가 읽을 수 없는 그림 형식입니다`); }
+    let blob = f, w = bmp.width, h = bmp.height;
+    const gif = f.type === 'image/gif' && f.size <= 20 * 1024 * 1024;
+    if (!gif && (!/^image\/(png|jpeg)$/.test(f.type) || Math.max(w, h) > MAX_IMAGE_SIDE * 1.5)) { // 그 밖 형식·아주 큰 그림은 PNG/JPEG 로
+      const k = Math.min(1, (MAX_IMAGE_SIDE * 1.5) / Math.max(w, h));
+      const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      blob = await new Promise((r) => c.toBlob(r, f.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.92));
+      w = c.width; h = c.height;
+    }
+    bmp.close?.();
+    prepared.push({ blob, w, h, gif, pageH: Math.max(40, Math.round((W * h / w) * 100) / 100) });
+  }
+  const { createSizedPdf } = await import('./export.js');
+  const bytes = await createSizedPdf(prepared.map((x) => [W, x.pageH]), name);
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const id = await importPdfBytes(buf, name, { fromImages: prepared.length, galleryChecked: true });
+  try { // 표지: 첫 그림
+    const b0 = await createImageBitmap(prepared[0].blob);
+    const c = document.createElement('canvas'); c.width = 300; c.height = 400;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 300, 400);
+    const k = 300 / b0.width; ctx.drawImage(b0, 0, 0, 300, b0.height * k); b0.close?.();
+    await store.patchDoc(id, { thumb: c.toDataURL('image/jpeg', 0.75) });
+  } catch { /* 표지 없어도 됨 */ }
+  const records = [];
+  for (let i = 0; i < prepared.length; i++) {
+    const x = prepared[i], bid = uid('img');
+    await store.putBlob({ id: bid, docId: id, data: x.blob, w: x.w, h: x.h });
+    records.push({ page: i, items: [{ id: uid('im'), t: 'im', x: 0, y: 0, w: W, h: x.pageH, blob: bid, ...(x.gif ? { gif: 1 } : {}) }], rev: 1 });
+  }
+  await store.savePages(id, records);
+  return id;
+}
+
 async function importFile(file) {
   if (!file) return;
+  if (isImageFile(file)) return importFiles([file]);
   if (extOf(file) !== 'pdf' && !/pdf$/i.test(file.type)) {
     busy(`"${file.name}" 불러오는 중…`);
     try {
@@ -629,6 +678,28 @@ $('#fileInput').addEventListener('change', (e) => { const fs = [...e.target.file
 /** PDF 여러 개를 한 번에: 모두 가져와 탭으로 열어 두고 첫 파일을 보여 줌 */
 async function importFiles(files) {
   files = files.filter(OPENABLE);
+  const imgs = files.filter(isImageFile);
+  if (imgs.length) { // 그림: 여러 장이면 각각 노트 / 한 노트에 이어서 중 고르기
+    files = files.filter((f) => !isImageFile(f));
+    let mode = 'each';
+    if (imgs.length > 1) {
+      $('#ioCount').textContent = `그림 ${imgs.length}장`;
+      const dlg = $('#imgOpenDlg');
+      dlg.showModal();
+      mode = await new Promise((res) => dlg.addEventListener('close', () => res(dlg.returnValue), { once: true }));
+      if (mode !== 'each' && mode !== 'one') { if (files.length) importFiles(files); return; }
+    }
+    const ids = [];
+    try {
+      if (mode === 'one') { busy(`그림 ${imgs.length}장을 한 노트로…`); ids.push(await createImageNote(imgs, imgs[0].name.replace(/\.[^.]+$/, '') + (imgs.length > 1 ? ` 외 ${imgs.length - 1}장` : ''))); }
+      else for (let i = 0; i < imgs.length; i++) { busy(`그림 노트 만드는 중… ${i + 1}/${imgs.length}`); ids.push(await createImageNote([imgs[i]], imgs[i].name.replace(/\.[^.]+$/, ''))); }
+    } catch (e) { console.error(e); toast('그림을 열 수 없습니다: ' + (e?.message || e), { error: true, ms: 5000 }); }
+    busy(null);
+    for (const f of files) { try { ids.push(await importOne(f)); } catch (e) { console.error(e); toast(`열지 못한 파일: ${f.name}`, { error: true }); } }
+    for (const id of ids) { const m = await store.getDoc(id).catch(() => null); if (m) addTab(m); }
+    if (ids.length) { await openDoc(ids[0]); if (ids.length > 1) toast(`${ids.length}개 노트를 탭으로 열었습니다`, { ms: 2200 }); }
+    return;
+  }
   if (files.length <= 1) { if (files[0]) importFile(files[0]); return; }
   const ids = [], failed = [];
   for (let i = 0; i < files.length; i++) {
@@ -2015,6 +2086,7 @@ function wireDoc(doc) {
     if (!$('#searchBar').hidden) searchSoon(); // 직접 쓴 글이 바뀌면 결과도
     // 새 획 하나만 추가된 경우는 그 획만 덧그리고, 그 밖의 변경은 전체를 다시 그린다
     if (!(appended && viewer.appendItem(page, appended))) viewer.requestInk();
+    if (appended?.gif) syncGifs();
     thumbs.markInk(page);
   });
   doc.on('history', () => updateHistoryButtons());
@@ -2305,6 +2377,82 @@ async function insertPdfFile(where, file) {
   if (ok) toast(`${at + 1}쪽부터 "${file.name}" ${n}쪽을 넣었습니다`);
 }
 $('#btnDelPage').addEventListener('click', deleteCurrentPage);
+// ── 여러 쪽: 순서 바꾸기(꾹 눌러 끌기)·맨 앞/뒤·복제·삭제·내보내기 ──
+/**
+ * 쪽 순서 다시 짜기. order = 새 순서의 옛 쪽 번호 (빠지면 삭제, 두 번이면 복제 — 복제한 쪽에는 필기도 복사)
+ * PDF·필기를 한 번에 저장 (restructure). 실행 취소는 안 됨 (페이지 삭제와 같음)
+ */
+async function rearrangePages(order, label, focusPage, selectAfter) {
+  const first = new Map();
+  order.forEach((old, k) => { if (!first.has(old)) first.set(old, k); });
+  const ok = await restructure(label, (ex, bytes) => ex.reorderPdf(bytes, order), (i) => (first.has(i) ? first.get(i) : -1), focusPage);
+  if (!ok) return false;
+  const doc = state.doc;
+  order.forEach((old, k) => { // 복제한 쪽: 원래 쪽 필기를 새 id 로 복사
+    const k0 = first.get(old);
+    if (k0 !== k && doc.items(k0).length) doc.setItems(k, cloneItems(doc.items(k0)));
+  });
+  if (selectAfter) thumbs.setSelection(selectAfter);
+  return true;
+}
+async function movePages(order, pages, target) {
+  const ok = await rearrangePages(order, `${pages.length}쪽 옮기는 중…`, target, thumbs.selMode || pages.length > 1 ? pages.map((_, k) => target + k) : null);
+  if (ok) toast(pages.length > 1 ? `${pages.length}쪽을 ${target + 1}쪽 자리로 옮겼습니다` : `${pages[0] + 1}쪽을 ${target + 1}쪽 자리로 옮겼습니다`, { ms: 2200 });
+}
+function renderThumbSel(sel) {
+  const bar = $('#thumbSelBar'), n = sel.size;
+  bar.hidden = !n && !thumbs.selMode;
+  $('#tsCount').textContent = n ? `${n}쪽 선택 (${[...sel].sort((a, b) => a - b).map((k) => k + 1).join(', ')})` : '쪽을 눌러 고르세요';
+  bar.querySelectorAll('[data-ts]').forEach((b) => { b.disabled = !n && !['all', 'none'].includes(b.dataset.ts); });
+}
+$('#btnThumbSel').addEventListener('click', () => {
+  thumbs.setSelMode(!thumbs.selMode);
+  $('#btnThumbSel').classList.toggle('on', thumbs.selMode);
+  renderThumbSel(thumbs.sel);
+});
+$('#thumbSelBar').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-ts]');
+  if (!b || !state.doc) return;
+  const n = viewer.pages.length, all = [...Array(n).keys()];
+  const sel = [...thumbs.sel].sort((a, x) => a - x);
+  const a = b.dataset.ts;
+  if (a === 'all') { thumbs.setSelection(all); return; }
+  if (a === 'none') { thumbs.setSelection([]); return; }
+  if (!sel.length) return;
+  const rest = all.filter((i) => !thumbs.sel.has(i));
+  if (a === 'first') { if (await rearrangePages([...sel, ...rest], `${sel.length}쪽을 맨 앞으로…`, 0, sel.map((_, k) => k))) toast(`${sel.length}쪽을 맨 앞으로 옮겼습니다`); }
+  else if (a === 'last') { if (await rearrangePages([...rest, ...sel], `${sel.length}쪽을 맨 뒤로…`, rest.length, sel.map((_, k) => rest.length + k))) toast(`${sel.length}쪽을 맨 뒤로 옮겼습니다`); }
+  else if (a === 'dup') {
+    // 선택한 쪽들 바로 뒤에 복제 (각 쪽 다음이 아니라, 선택 묶음의 마지막 쪽 다음에 차례대로)
+    const at = sel[sel.length - 1] + 1;
+    const order = [...all.slice(0, at), ...sel, ...all.slice(at)];
+    if (await rearrangePages(order, `${sel.length}쪽 복제 중…`, at, sel.map((_, k) => at + k))) toast(`${sel.length}쪽을 복제했습니다 (필기 포함)`);
+  } else if (a === 'del') {
+    if (sel.length >= n) { toast('모든 쪽을 지울 수는 없습니다 (한 쪽은 남겨 주세요)'); return; }
+    const ink = sel.reduce((t, k) => t + state.doc.items(k).length, 0);
+    if (!confirm(`${sel.length}쪽(${sel.map((k) => k + 1).join(', ')})을 삭제할까요?${ink ? `\n이 쪽들의 필기 ${ink}개도 함께 삭제됩니다.` : ''}\n페이지 삭제는 실행 취소할 수 없습니다.`)) return;
+    if (await rearrangePages(rest, `${sel.length}쪽 삭제 중…`, Math.max(0, Math.min(sel[0], rest.length - 1)), [])) toast(`${sel.length}쪽을 삭제했습니다`);
+  } else if (a === 'pdf') exportSelectedPages(sel);
+});
+/** 선택한 쪽만 PDF (필기 포함) */
+async function exportSelectedPages(sel) {
+  const doc = state.doc;
+  commitTextEdit();
+  await doc.flush();
+  busy('PDF 만드는 중…');
+  try {
+    for (const p of viewer.pages) if (!p.vt && doc.items(p.index).length) p.vt = (await state.pdf.getPage(p.index + 1)).getViewport({ scale: 1 }).transform;
+    const ex = await import('./export.js');
+    const full = await ex.exportAnnotatedPdf(await state.blob.arrayBuffer(), viewer.pages.map((p) => p.vt), (i) => (sel.includes(i) ? doc.items(i) : []),
+      null, { getBlob: (id) => store.getBlob(id), gallery: !!settings.get('exportGallery') });
+    const bytes = await ex.reorderPdf(full, sel);
+    const range = sel.length > 3 ? `${sel[0] + 1}-${sel[sel.length - 1] + 1}쪽 외` : sel.map((k) => k + 1).join(',') + '쪽';
+    downloadPdf(bytes, `${doc.meta.name}_${range}`);
+    toast(`${sel.length}쪽을 PDF 로 내보냈습니다`);
+  } catch (e) { console.error(e); toast('내보내기 실패: ' + (e?.message || e), { error: true }); }
+  finally { busy(null); }
+}
+
 
 // 마지막 페이지 아래 "페이지 추가" 버튼 (월드 좌표에 붙어 함께 움직인다)
 const addEndBtn = document.createElement('button');
@@ -2349,8 +2497,10 @@ async function insertImageFile(file, at, into) {
   try {
     let bmp = await createImageBitmap(file);
     let blob = file, w = bmp.width, h = bmp.height;
-    const big = Math.max(w, h) > MAX_IMAGE_SIDE;
-    const odd = !/^image\/(png|jpeg)$/.test(file.type); // PDF 내보내기는 PNG/JPEG 만 직접 넣을 수 있음
+    // 움직이는 GIF: 다시 그리면 멈춘 그림이 되므로 원본 그대로 저장 (화면에선 움직이고, PDF 내보내기는 첫 장면)
+    const gif = file.type === 'image/gif' && file.size <= 20 * 1024 * 1024;
+    const big = !gif && Math.max(w, h) > MAX_IMAGE_SIDE;
+    const odd = !gif && !/^image\/(png|jpeg)$/.test(file.type); // PDF 내보내기는 PNG/JPEG 만 직접 넣을 수 있음
     if (big || odd) {
       const k = Math.min(1, MAX_IMAGE_SIDE / Math.max(w, h));
       w = Math.round(w * k); h = Math.round(h * k);
@@ -2367,7 +2517,7 @@ async function insertImageFile(file, at, into) {
     putImage(id, bmp);
     // 놓을 위치: 지정 위치(붙여넣기/끌어놓기) 또는 화면 가운데의 페이지
     if (tn) {
-      const item = addIntoNote(tn, (r) => { const k = Math.min(1, r.w / w); return { id: uid('im'), t: 'im', x: r.x, y: r.y + objBarH({}), w: w * k, h: h * k, blob: id }; });
+      const item = addIntoNote(tn, (r) => { const k = Math.min(1, r.w / w); return { id: uid('im'), t: 'im', x: r.x, y: r.y + objBarH({}), w: w * k, h: h * k, blob: id, ...(gif ? { gif: 1 } : {}) }; });
       if (item) selectAfterInsert(tn.page, item.id);
       toast('포스트잇 안에 그림을 넣었습니다', { ms: 2000 });
       return;
@@ -2378,7 +2528,7 @@ async function insertImageFile(file, at, into) {
     const iw = w * s, ih = h * s;
     const bh = objBarH({}); // 위쪽 손잡이 띠가 페이지 밖으로 나가지 않게
     const x = clamp(hit.x - iw / 2, 0, Math.max(0, p.w - iw)), y = clamp(hit.y - ih / 2, bh, Math.max(bh, p.h - ih));
-    const item = { id: uid('im'), t: 'im', x, y, w: iw, h: ih, blob: id };
+    const item = { id: uid('im'), t: 'im', x, y, w: iw, h: ih, blob: id, ...(gif ? { gif: 1 } : {}) };
     doc.add(hit.page, item);
     selectAfterInsert(hit.page, item.id);
     toast('그림을 넣었습니다 · 끌어서 옮기고 오른쪽 아래 점으로 크기 조절', { ms: 2500 });
@@ -2387,6 +2537,47 @@ async function insertImageFile(file, at, into) {
     toast('그림을 넣을 수 없습니다: ' + store.describeError(e), { error: true });
   } finally { busy(null); }
 }
+
+// ── 움직이는 GIF: 캔버스는 첫 장면만 그릴 수 있으므로, 화면에는 실제 <img> 를 페이지 위 같은 자리에 겹침 ──
+// #world 안(페이지 위, 필기 캔버스 아래)이라 확대·이동을 그대로 따라가고, 위에 쓴 필기도 보임
+const gifLayer = document.createElement('div');
+gifLayer.className = 'gif-layer';
+viewer.world.appendChild(gifLayer);
+gifOverlay.on = true;
+const gifUrls = new Map(); // blob id → object URL
+async function gifUrl(id) {
+  if (gifUrls.has(id)) return gifUrls.get(id);
+  const p = store.getBlob(id).then((rec) => (rec ? URL.createObjectURL(rec.data) : null)).catch(() => null);
+  gifUrls.set(id, p);
+  return p;
+}
+let gifSyncRaf = 0;
+function syncGifs() { if (!gifSyncRaf) gifSyncRaf = requestAnimationFrame(() => { gifSyncRaf = 0; doSyncGifs(); }); }
+function doSyncGifs() {
+  const d = state.doc;
+  const want = new Map();
+  if (d && viewer.pages.length) {
+    for (const [pg, items] of d.pages) {
+      const p = viewer.pages[pg];
+      if (!p || !items.some((i) => i.gif)) continue;
+      const folded = foldHidden(items);
+      for (const it of items) if (it.t === 'im' && it.gif && !layerHidden(it) && !folded?.has(it.id)) want.set(it.id, { it, p });
+    }
+  }
+  for (const el of [...gifLayer.children]) if (!want.has(el.dataset.id)) el.remove();
+  for (const [id, { it, p }] of want) {
+    let el = gifLayer.querySelector(`img[data-id="${id}"]`);
+    if (!el) {
+      el = document.createElement('img');
+      el.dataset.id = id; el.alt = ''; el.draggable = false;
+      gifLayer.appendChild(el);
+      gifUrl(it.blob).then((u) => { if (u) el.src = u; });
+    }
+    el.style.cssText = `left:${p.x + it.x}px;top:${p.y + it.y}px;width:${it.w}px;height:${it.h}px`;
+  }
+}
+viewer.on('sized', syncGifs);
+{ const orig = viewer.requestInk.bind(viewer); viewer.requestInk = (...a) => { syncGifs(); return orig(...a); }; } // 필기를 다시 그리는 모든 경우(편집·레이어·접기·문서 바꿈)에 GIF 자리도 맞춤
 
 /** 넣은 개체를 올가미 선택 상태로 → 바로 옮기기·크기 조절 */
 function selectAfterInsert(page, id) {

@@ -288,7 +288,7 @@ export function drawItem(ctx, item, opts) {
   } else if (item.t === 'ln') {
     drawLink(ctx, item);
   } else if (item.t === 'im') {
-    drawImage(ctx, item);
+    drawImage(ctx, item, opts);
     if (!opts?.print) drawObjBar(ctx, item);
   } else if (item.t === 'nt') {
     drawNote(ctx, item, opts);
@@ -324,7 +324,10 @@ export function getImage(id) {
 }
 export function putImage(id, bmp) { imageCache.set(id, bmp); }
 
-function drawImage(ctx, item) {
+/** 움직이는 GIF: 화면에서는 main.js 가 실제 <img> 를 겹쳐 보여 주므로(on) 캔버스에는 그리지 않음. 인쇄·표지·옮기는 중엔 첫 장면 */
+export const gifOverlay = { on: false };
+function drawImage(ctx, item, opts) {
+  if (item.gif && gifOverlay.on && !opts?.print && !opts?.moving) return;
   const bmp = getImage(item.blob);
   if (bmp) { ctx.drawImage(bmp, item.x, item.y, item.w, item.h); return; }
   const failed = imageCache.get(item.blob) === 'error';
@@ -1085,7 +1088,7 @@ function sanitizeItem0(raw) {
   }
   if (raw.t === 'im') {
     if (![raw.x, raw.y, raw.w, raw.h].every(fin) || raw.w <= 0 || raw.h <= 0 || typeof raw.blob !== 'string') return null;
-    return { id, t: 'im', x: raw.x, y: raw.y, w: raw.w, h: raw.h, blob: raw.blob };
+    return { id, t: 'im', x: raw.x, y: raw.y, w: raw.w, h: raw.h, blob: raw.blob, ...(raw.gif ? { gif: 1 } : {}) };
   }
   if (raw.t === 'nt') {
     if (![raw.x, raw.y, raw.w, raw.h, raw.fs].every(fin) || raw.w <= 0 || raw.h <= 0) return null;
