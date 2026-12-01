@@ -61,6 +61,8 @@ export const DEFAULTS = {
   // S Pen / 펜
   penHoverButton: true, // 호버 중 버튼 입력(buttons=2)도 메뉴로 처리
   holdMs: 700, // 300~5000
+  tripleTapRange: 18, // 펜 세 번 탭: 탭끼리 떨어져도 되는 거리 (CSS px)
+  tripleTapGap: 350, // 펜 세 번 탭: 탭 사이 최대 간격 (ms)
   holdTolerance: 10, // CSS px (버튼을 누르면 펜 끝이 조금 움직이므로 여유 있게)
   holdCondition: 'start', // start: 펜을 댄 직후 움직이지 않을 때만 / anytime: 필기 도중 멈춰도
   pressure: true,
@@ -151,6 +153,8 @@ function migrate(saved) {
 
 function sanitize(s) {
   s.holdMs = clamp(Math.round(+s.holdMs || DEFAULTS.holdMs), 300, 5000);
+  s.tripleTapRange = clamp(Math.round(+s.tripleTapRange || DEFAULTS.tripleTapRange), 6, 80);
+  s.tripleTapGap = clamp(Math.round(+s.tripleTapGap || DEFAULTS.tripleTapGap), 200, 900);
   s.holdTolerance = clamp(+s.holdTolerance || DEFAULTS.holdTolerance, 1, 40);
   s.smoothing = clamp(Math.round(+s.smoothing), 0, 10);
   s.palmSize = clamp(+s.palmSize || DEFAULTS.palmSize, 15, 200);

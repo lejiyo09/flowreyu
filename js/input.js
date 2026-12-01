@@ -389,7 +389,7 @@ class PenInput {
 
   /**
    * 펜 세 번 탭 → 지정한 동작(기본 도구 메뉴). 앞의 두 탭이 만든 점(또는 지운 것)은 되돌리고 세 번째 탭은 그리지 않는다.
-   * 짧고(<250ms) 거의 움직이지 않은 접촉이 각각 350ms 안에, 첫 탭에서 18px 안에서 이어져야 한다
+   * 짧고(<250ms) 거의 움직이지 않은 접촉이 각각 tripleTapGap(기본 350ms) 안에, 첫 탭에서 tripleTapRange(기본 18px) 안에서 이어져야 한다
    * (말줄임표 같은 점 찍기·두 번 찍기와 구분).
    */
   checkTripleTap(a) {
@@ -400,7 +400,7 @@ class PenInput {
     this.lastTap = null;
     if (!isTap) return false;
     const tool = a.toolOverride || settings.get('tool');
-    const chained = prev && now() - prev.t < 350 && dist(prev.x, prev.y, a.sx0, a.sy0) < 18 && tool !== 'text';
+    const chained = prev && now() - prev.t < settings.get('tripleTapGap') && dist(prev.x, prev.y, a.sx0, a.sy0) < settings.get('tripleTapRange') && tool !== 'text';
     if (chained && prev.n >= 2) {
       this.end(true);
       this.r.app.revertTo?.(prev.mark); // 첫 탭 직전 상태로

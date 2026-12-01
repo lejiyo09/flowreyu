@@ -53,6 +53,24 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await h.pen(cdp, [[X(401), Y(302), 0.5]]);
   check('pen triple-tap → highlighter (no dots, no menu)', (await tool()) === 'hl' && (await items()) === 0 && !(await menu()), await tool());
 
+  // 3-1) 세 번 탭 범위 조절: 25px 씩 벌어진 탭 (끝 탭은 50px) → 기본(18px)은 아님, 범위 60px 이면 인정
+  {
+    await page.click('#toolbar [data-tool=pen]');
+    await page.waitForTimeout(100);
+    const spread = async (x, y) => { for (let k = 0; k < 3; k++) { await h.pen(cdp, [[X(x + k * 20), Y(y + k * 15), 0.5]]); await page.waitForTimeout(80); } };
+    await spread(200, 420);
+    await page.waitForTimeout(500);
+    check('spread-out taps are not a triple tap with the default range', (await tool()) === 'pen', await tool());
+    await page.evaluate(() => __flexnote.settings.set('tripleTapRange', 60));
+    await spread(500, 420);
+    check('larger triple-tap range accepts spread-out taps', (await tool()) === 'hl', await tool());
+    await page.evaluate(() => { __flexnote.settings.set('tripleTapRange', 18); __flexnote.state.doc.setItems(0, []); });
+    await page.click('#btnSettings');
+    check('settings has triple-tap range/gap sliders', (await page.locator('[data-setting=tripleTapRange]').count()) === 1 && (await page.locator('[data-setting=tripleTapGap]').count()) === 1 && /18px/.test(await page.textContent('[data-out=tripleTapRange]')));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+  }
+
   // 4) 펜 꾹 누르기 → 실행 취소
   await page.evaluate(() => __flexnote.settings.set('holdMs', 400));
   await set('penHold', 'undo');

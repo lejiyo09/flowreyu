@@ -5227,7 +5227,7 @@ function syncSettingsForm() {
     else if (el.type === 'checkbox') el.checked = !!v;
     else el.value = v;
   }
-  const fmt = { smoothing: (v) => v, holdMs: (v) => `${v}ms`, holdTolerance: (v) => `${v}px`, palmSize: (v) => `${v}px`, penGuardMs: (v) => `${v}ms`, glassClear: (v) => `${v}%` };
+  const fmt = { smoothing: (v) => v, holdMs: (v) => `${v}ms`, holdTolerance: (v) => `${v}px`, tripleTapRange: (v) => `${v}px`, tripleTapGap: (v) => `${v}ms`, palmSize: (v) => `${v}px`, penGuardMs: (v) => `${v}ms`, glassClear: (v) => `${v}%` };
   for (const o of dlg.querySelectorAll('[data-out]')) o.textContent = fmt[o.dataset.out](settings.get(o.dataset.out));
 }
 for (const el of dlg.querySelectorAll('[data-setting]')) {
