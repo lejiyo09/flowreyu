@@ -57,7 +57,8 @@ export const DEFAULTS = {
   typingColorActive: 0, // Ctrl+K 로 칠할 프리셋 번호
   exportGallery: false, // PDF 내보내기: 필기를 크롬북 갤러리에서도 편집 가능한 모양으로
   glassClear: 45,
-  toolbar: { dock: 'bottom', vertical: false, x: 0, y: 0 }, // 도구 모음 위치: bottom | top | left | right | float(x,y: 편집 화면 기준 px) // 글래스 투명도 % (0 = 불투명, 90 = 거의 투명)
+  toolbar: { dock: 'bottom', vertical: false, x: 0, y: 0, fx: -1, fy: -1 }, // 도구 모음 위치: bottom | top | left | right | float(x,y: 편집 화면 기준 px · fx,fy: 움직일 수 있는 범위 안 비율, -1 = 없음)
+  toolbarSnap: true, // 도구 모음을 가장자리에 거의 닿게 놓으면 붙이기 (끄면 어디든 놓은 자리 그대로)
 
   // S Pen / 펜
   penHoverButton: true, // 호버 중 버튼 입력(buttons=2)도 메뉴로 처리

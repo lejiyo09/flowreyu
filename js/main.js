@@ -4408,7 +4408,7 @@ function renderCanvasState() {
   const closed = state.screen === 'editor' && canvasClosed();
   const changed = $('#editor').classList.contains('canvas-closed') !== closed;
   $('#editor').classList.toggle('canvas-closed', closed);
-  if (changed && state.screen === 'editor') requestAnimationFrame(() => layoutToolbar());
+  if (changed && state.screen === 'editor') requestAnimationFrame(() => applyToolbarPos());
   $('#editor').classList.toggle('view-mode', closed && !typing && !hwp);
   const b = $('#btnCanvas');
   b.classList.toggle('on', !closed);
@@ -4532,7 +4532,7 @@ function closeToolPopup() { $('#toolPopup').hidden = true; }
 // ── 도구 모음 옮기기·방향 (플렉슬처럼) ──
 // 손잡이(⋮⋮)를 끌어 놓으면 가장자리 가까이면 붙고(위·아래 = 가로, 왼쪽·오른쪽 = 세로), 아니면 그 자리에 떠 있다.
 // 손잡이를 탭하면 가로/세로가 바뀐다. 위치는 settings.toolbar 에 저장.
-const DOCK_SNAP = 90; // 손가락(펜)을 가장자리에서 이 거리(px) 안에서 놓으면 그쪽에 붙임
+const DOCK_SNAP = 26; // 손가락(펜)을 가장자리에 거의 닿게(이 거리 px 안) 놓을 때만 그쪽에 붙임 — 그 밖은 놓은 자리에 그대로 뜸
 function applyToolbarPos() {
   const tbEl = $('#toolbar'), ed = $('#editor');
   const t = settings.get('toolbar');
@@ -4546,12 +4546,15 @@ function applyToolbarPos() {
     const er = ed.getBoundingClientRect();
     const w = tbEl.offsetWidth, h = tbEl.offsetHeight;
     const topMin = $('#editor > .topbar').offsetHeight + 4;
-    tbEl.style.left = clamp(t.x, 4, Math.max(4, er.width - w - 4)) + 'px';
-    tbEl.style.top = clamp(t.y, topMin, Math.max(topMin, er.height - h - 4)) + 'px';
+    const maxX = Math.max(4, er.width - w - 4), maxY = Math.max(topMin, er.height - h - 4);
+    // 화면 크기·방향이 바뀌어도 같은 비율 자리에 (fx, fy: 움직일 수 있는 범위 안의 비율)
+    const x = t.fx >= 0 ? 4 + t.fx * (maxX - 4) : t.x, y = t.fy >= 0 ? topMin + t.fy * (maxY - topMin) : t.y;
+    tbEl.style.left = clamp(x, 4, maxX) + 'px';
+    tbEl.style.top = clamp(y, topMin, maxY) + 'px';
   } else { tbEl.style.left = ''; tbEl.style.top = ''; }
   // 아래에 붙은 모음이 여러 줄이면 레이어 표시를 그 위로 올린다
   const chip = $('#layerChip');
-  if (t.dock === 'bottom') {
+  if (t.dock === 'bottom' && tbEl.offsetParent) { // 보기 모드로 숨겨졌으면 자리 비움
     const er = ed.getBoundingClientRect(), r = tbEl.getBoundingClientRect();
     chip.style.bottom = Math.max(0, er.bottom - r.top) + 10 + 'px';
     document.documentElement.style.setProperty('--tb-space', Math.max(0, er.bottom - r.top) + 12 + 'px'); // 알림도 그 위에
@@ -4582,14 +4585,17 @@ function layoutToolbar() {
 {
   const grip = $('#tbGrip'), tbEl = $('#toolbar');
   let drag = null;
-  grip.addEventListener('pointerdown', (e) => {
+  // 손잡이뿐 아니라 도구 모음의 빈 곳(단추 사이·구분선·가장자리)을 잡아도 옮길 수 있음
+  tbEl.addEventListener('pointerdown', (e) => {
+    const onGrip = !!e.target.closest('#tbGrip');
+    if (!onGrip && e.target.closest('button, input, select, label')) return;
     e.preventDefault();
     e.stopPropagation();
-    grip.setPointerCapture?.(e.pointerId);
+    tbEl.setPointerCapture?.(e.pointerId);
     const r = tbEl.getBoundingClientRect();
-    drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, offX: e.clientX - r.left, offY: e.clientY - r.top, moved: false };
+    drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, offX: e.clientX - r.left, offY: e.clientY - r.top, moved: false, grip: onGrip };
   });
-  grip.addEventListener('pointermove', (e) => {
+  tbEl.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
     if (!drag.moved) { drag.moved = true; closeToolPopup(); tbEl.classList.add('dragging'); }
@@ -4608,26 +4614,32 @@ function layoutToolbar() {
     const t = { ...settings.get('toolbar') };
     const er = $('#editor').getBoundingClientRect(), r = tbEl.getBoundingClientRect();
     if (cancel) { applyToolbarPos(); return; }
+    const rel = (x, y) => { // 놓은 자리를 비율로도 저장 (화면 회전·크기 변경 대비)
+      const topMin = $('#editor > .topbar').offsetHeight + 4;
+      const maxX = Math.max(5, er.width - r.width - 4), maxY = Math.max(topMin + 1, er.height - r.height - 4);
+      return { x, y, fx: clamp((x - 4) / (maxX - 4), 0, 1), fy: clamp((y - topMin) / (maxY - topMin), 0, 1) };
+    };
     if (!d.moved) {
-      // 탭: 가로 ↔ 세로 (붙어 있으면 그 자리에 띄워서 바꿈)
+      if (!d.grip) return; // 빈 곳 탭은 아무 일 없음
+      // 손잡이 탭: 가로 ↔ 세로 (붙어 있으면 그 자리에 띄워서 바꿈)
       const vertical = tbEl.classList.contains('vertical');
-      settings.set('toolbar', { dock: 'float', vertical: !vertical, x: r.left - er.left, y: r.top - er.top });
+      settings.set('toolbar', { dock: 'float', vertical: !vertical, ...rel(r.left - er.left, r.top - er.top) });
       return;
     }
     // 붙일 곳은 도구 모음 크기가 아니라 손가락을 놓은 자리로 판단 (가로 모음은 화면 폭만큼 넓으므로)
     const topH = $('#editor > .topbar').offsetHeight;
     const dist = { left: e.clientX - er.left, right: er.right - e.clientX, top: e.clientY - er.top - topH, bottom: er.bottom - e.clientY };
     const [edge, gap] = Object.entries(dist).sort((a, b) => a[1] - b[1])[0];
-    if (gap < DOCK_SNAP) settings.set('toolbar', { ...t, dock: edge });
-    else settings.set('toolbar', { ...t, dock: 'float', vertical: tbEl.classList.contains('vertical'), x: r.left - er.left, y: r.top - er.top });
+    if (gap < DOCK_SNAP && settings.get('toolbarSnap')) settings.set('toolbar', { ...t, dock: edge });
+    else settings.set('toolbar', { ...t, dock: 'float', vertical: tbEl.classList.contains('vertical'), ...rel(r.left - er.left, r.top - er.top) });
   };
-  grip.addEventListener('pointerup', (e) => finish(e, false));
-  grip.addEventListener('pointercancel', (e) => finish(e, true));
+  tbEl.addEventListener('pointerup', (e) => finish(e, false));
+  tbEl.addEventListener('pointercancel', (e) => finish(e, true));
   // 눌렀다 떼면 click 도 오므로 다른 동작이 없게 막는다
   grip.addEventListener('click', (e) => e.stopPropagation());
 }
 addEventListener('resize', () => { if (state.screen === 'editor') applyToolbarPos(); }); // 화면 회전·크기 변경: 줄 나눔·위치 다시
-$('#btnTbReset').addEventListener('click', () => { settings.set('toolbar', { dock: 'bottom', vertical: false, x: 0, y: 0 }); toast('도구 모음을 아래로 되돌렸습니다'); });
+$('#btnTbReset').addEventListener('click', () => { settings.set('toolbar', { dock: 'bottom', vertical: false, x: 0, y: 0, fx: -1, fy: -1 }); toast('도구 모음을 아래로 되돌렸습니다'); });
 
 function renderToolPopup(tool) {
   const pop = $('#toolPopup');

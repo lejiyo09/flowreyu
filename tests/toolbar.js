@@ -40,8 +40,13 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   check('tool buttons work when vertical', (await page.evaluate(() => __flexnote.settings.get('tool'))) === 'hl');
   await page.click('#toolbar [data-tool=pen]');
 
-  // 위쪽 가장자리 → 가로, 위쪽 바 아래
-  await dragGrip(vw / 2 - 200, 52 + 30);
+  // 가장자리에서 조금 떨어진 곳(60px) → 붙지 않고 놓은 자리에 뜸 (예전엔 90px 안이면 붙었음)
+  await dragGrip(60, 420);
+  t = await tb();
+  check('drop 60px from the edge → floats where dropped (not docked)', /float/.test(t.cls) && !/dock-/.test(t.cls), JSON.stringify(t));
+  // 위쪽 가장자리에 거의 닿게 → 가로, 위쪽 바 아래
+  const topBar = await page.evaluate(() => document.querySelector('#editor > .topbar').getBoundingClientRect().bottom);
+  await dragGrip(vw / 2 - 200, topBar + 8);
   t = await tb();
   const topH = await page.evaluate(() => document.querySelector('#editor > .topbar').getBoundingClientRect().bottom);
   check('drag to top → docked top, horizontal, below top bar', /dock-top/.test(t.cls) && !/vertical/.test(t.cls) && t.y >= topH, JSON.stringify(t));
@@ -108,6 +113,40 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.setViewportSize({ width: 1200, height: 860 });
   await page.evaluate(() => __flexnote.settings.set('toolbar', { dock: 'bottom', vertical: false, x: 0, y: 0 }));
 
+  // 빈 곳(구분선)을 잡고 끌어도 옮겨짐 · 붙이기 끄면 끝에 놓아도 뜸 · 화면 크기 바뀌어도 같은 비율 자리
+  {
+    await page.evaluate(() => __flexnote.settings.set('toolbar', { dock: 'bottom', vertical: false, x: 0, y: 0, fx: -1, fy: -1 }));
+    await page.waitForTimeout(200);
+    const sep = await page.locator('#toolbar .sep').first().boundingBox();
+    const sx = sep.x + sep.width / 2, sy = sep.y + sep.height / 2;
+    await page.mouse.move(sx, sy); await page.mouse.down();
+    for (let k = 1; k <= 10; k++) await page.mouse.move(sx + (500 - sx) * k / 10, sy + (350 - sy) * k / 10);
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    let t2 = await tb();
+    check('dragging an empty part of the toolbar moves it', /float/.test(t2.cls), JSON.stringify(t2));
+    await page.evaluate(() => __flexnote.settings.set('toolbarSnap', false));
+    await dragGrip(vw - 5, 400);
+    t2 = await tb();
+    check('snap off: dropping at the very edge still floats', /float/.test(t2.cls) && t2.right <= vw, JSON.stringify(t2));
+    await page.evaluate(() => __flexnote.settings.set('toolbarSnap', true));
+    await dragGrip(vw * 0.75, 500);
+    const f0 = await page.evaluate(() => __flexnote.settings.get('toolbar'));
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.waitForTimeout(400);
+    t2 = await tb();
+    const f1 = await page.evaluate(() => { const e = document.querySelector('#editor').getBoundingClientRect(), r = document.querySelector('#toolbar').getBoundingClientRect(); return (r.left - 4) / Math.max(1, e.width - r.width - 8); });
+    check('floating spot kept proportionally after resize', f0.fx >= 0 && Math.abs(f1 - f0.fx) < 0.05 && t2.right <= 900, JSON.stringify({ f0, f1, t2 }));
+    await page.setViewportSize({ width: vw, height: 900 });
+    await page.waitForTimeout(300);
+    // 보기 모드: 도구 모음 없음
+    await page.click('#btnCanvas');
+    await page.waitForTimeout(300);
+    check('view mode removes the toolbar entirely', await page.locator('#toolbar').isHidden());
+    await page.click('#btnCanvas');
+    await page.waitForTimeout(300);
+    check('canvas open again: toolbar back', await page.locator('#toolbar').isVisible());
+  }
   const errs = logs.filter((l) => l.startsWith('[pageerror]'));
   check('no page errors', !errs.length, errs.join('\n'));
   console.log(results.join('\n'));

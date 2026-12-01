@@ -18,7 +18,7 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   check('PDF note opens with the canvas open', !(await closed()) && await page.locator('#toolbar [data-tool=pen]').isVisible());
   await page.click('#btnCanvas');
   await page.waitForTimeout(200);
-  check('closing the canvas = view mode (drawing tools hidden, undo/redo kept)', await closed() && await E(() => document.querySelector('#editor').classList.contains('view-mode')) && !(await page.locator('#toolbar [data-tool=pen]').isVisible()) && await page.locator('#btnUndo').isVisible());
+  check('closing the canvas = view mode (no toolbar at all)', await closed() && await E(() => document.querySelector('#editor').classList.contains('view-mode')) && await page.locator('#toolbar').isHidden());
   const vp = await page.locator('#viewport').boundingBox();
   const n0 = await nItems(), ty0 = await E(() => __flexnote.viewer.cam.ty);
   await h.pen(cdp, h.line(vp.x + 400, vp.y + 500, vp.x + 400, vp.y + 250, 12));

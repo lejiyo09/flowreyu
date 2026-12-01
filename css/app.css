@@ -838,3 +838,7 @@ input[type=range] { accent-color: var(--accent); }
 #editor.view-mode #layerChip { display: none; }
 #editor.view-mode #viewport { cursor: grab; }
 #editor.view-mode #viewport.over-link { cursor: pointer; }
+/* 보기 모드: 도구 모음을 아예 없앰 */
+#editor.view-mode #toolbar { display: none !important; }
+#toolbar { touch-action: none; }
+#toolbar.float:not(.dragging) { transition: none; }
