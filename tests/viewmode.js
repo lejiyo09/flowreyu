@@ -49,7 +49,7 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.waitForSelector('.typing-doc');
   await page.waitForTimeout(800);
   await page.keyboard.press('Escape').catch(() => {});
-  check('Word document opens with the canvas closed (typing)', await closed() && await E(() => __flexnote.settings.get('tool')) === 'type' && !(await page.locator('#toolbar [data-tool=pen]').isVisible()));
+  check('Word document opens with the canvas closed (typing, no toolbar at all)', await closed() && await E(() => __flexnote.settings.get('tool')) === 'type' && await page.locator('#toolbar').isHidden());
   // 캔버스가 닫혀 있어도(보기 모드여도) Word 는 타자로 글을 씀
   await page.click('.typing-doc');
   await page.keyboard.press('Control+End');

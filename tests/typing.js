@@ -167,7 +167,8 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await ed('ed.commands.focus("end")');
   await page.keyboard.type('지울 글');
   await page.waitForTimeout(100);
-  await page.click('#btnUndo');
+  check('canvas closed on Word: no toolbar at all', await page.locator('#toolbar').isHidden());
+  await page.evaluate(() => __flexnote.input.app.runAction('undo', 0, 0, 'two-finger-tap')); // 도구 모음이 없으니 두 손가락 탭(실행 취소)으로
   check('undo in input tool undoes text, ink stays', !JSON.stringify(await json()).includes('지울 글') && (await page.evaluate(() => __flexnote.state.doc.items(0).length)) === 1);
 
   // ── 손가락 탭 = 커서 ──

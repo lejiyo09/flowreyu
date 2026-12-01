@@ -839,6 +839,6 @@ input[type=range] { accent-color: var(--accent); }
 #editor.view-mode #viewport { cursor: grab; }
 #editor.view-mode #viewport.over-link { cursor: pointer; }
 /* 보기 모드: 도구 모음을 아예 없앰 */
-#editor.view-mode #toolbar { display: none !important; }
+#editor.view-mode #toolbar, #editor.canvas-closed #toolbar { display: none !important; } /* 캔버스를 닫으면 (PDF 보기 모드·Word) 도구 모음을 아예 없앰 */
 #toolbar { touch-action: none; }
 #toolbar.float:not(.dragging) { transition: none; }
