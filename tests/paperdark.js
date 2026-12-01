@@ -65,7 +65,8 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.setInputFiles('#fileInput', h.S + '/sample.pdf');
   await page.waitForSelector('#editor:not([hidden])');
   await page.waitForTimeout(900);
-  check('PDF page drawing inverted (lightness only)', await E(() => getComputedStyle(document.querySelector('.page canvas')).filter.includes('invert')));
+  const bp = await E(() => { const c = document.querySelector('.page canvas.pdf-base'); return { css: getComputedStyle(c).filter, px: [...c.getContext('2d').getImageData(3, 3, 1, 1).data] }; });
+  check('PDF page drawing inverted and baked into the canvas (no CSS filter layer)', bp.px[0] < 40 && bp.px[1] < 40 && !bp.css.includes('invert'), JSON.stringify(bp));
   const vp = await page.locator('#viewport').boundingBox();
   const S = async (x, y) => { const p = await E(([x, y]) => __flexnote.viewer.pageToScreen(0, x, y), [x, y]); return [vp.x + p.x, vp.y + p.y]; };
   await E(() => { __flexnote.settings.set('pen', { ...__flexnote.settings.get('pen'), color: '#111111', width: 6, mode: 'free' }); });

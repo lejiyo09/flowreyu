@@ -26,6 +26,21 @@ const PAGE_GAP = 14; // 월드 단위
 const MARGIN = 16; // 화면 px
 const MAX_BASE_PIXELS = 4.5e6; // base 캔버스 최대 픽셀 수 (메모리 보호)
 const KEEP_RANGE = 3; // 보이는 페이지 ± n 장의 base 렌더 유지
+// 쪽 그림(base+detail) 전체 픽셀 예산. 넘치면 먼 쪽부터 버림 — 크롬은 캔버스 메모리가 모자라면 그림을 비워 버리고(흰/검은 빈 쪽·필기 사라짐) 심하면 탭이 꺼진다
+const MEM_GB = (typeof navigator !== 'undefined' && navigator.deviceMemory) || 4;
+const PAGE_BUDGET = MEM_GB <= 4 ? 16e6 : 30e6;
+/** 캔버스 그림을 흑백 반전(밝기만 뒤집고 색상은 유지)해 굽기. ctx.filter 가 없으면 false (그때는 CSS 로) */
+export function bakeDark(c) {
+  const ctx = c.getContext('2d');
+  if (!ctx || !('filter' in ctx) || !c.width || !c.height) return false;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.filter = 'invert(1) hue-rotate(180deg)';
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(c, 0, 0);
+  ctx.restore();
+  return true;
+}
 
 export class Viewer extends Emitter {
   constructor(viewportEl, worldEl, canvases) {
@@ -43,6 +58,11 @@ export class Viewer extends Emitter {
     this.inkCtx = this.inkCanvas.getContext('2d');
     // desynchronized: 지원 기기(안드로이드/크롬OS)에서 펜 지연 감소
     this.liveCtx = this.liveCanvas.getContext('2d', { desynchronized: true }) || this.liveCanvas.getContext('2d');
+    this.darkPaper = false; // 흑백 반전: 쪽 그림을 반전해서 구움 (CSS filter 는 캔버스마다 GPU 메모리를 한 벌 더 써서 안 씀)
+    // 크롬이 GPU 메모리 부족 등으로 캔버스를 비웠다가 되살리면 다시 그림 (안 하면 필기가 안 보인 채로 남음)
+    for (const c of [this.hlCanvas, this.inkCanvas, this.bgCanvas].filter(Boolean)) {
+      c.addEventListener('contextrestored', () => { this.drawnCam = null; this.requestInk(); this.emit('canvasrestored'); });
+    }
     this.pdf = null;
     this.doc = null;
     this.pages = []; // {index, w, h, x, y, el, base, baseScale, detail, detailKey, vt}
@@ -486,11 +506,17 @@ export class Viewer extends Emitter {
       else this._freeDetail(p);
     }
     // 3) 앞뒤 페이지 미리 렌더
+    // (예산 안에서만: 미리 그린 쪽을 예산 때문에 다시 버리고 또 그리는 반복을 막음)
     const near = this.visiblePages(1.0).filter((p) => !vis.includes(p));
+    let room = PAGE_BUDGET - this.pagePixels() - vis.reduce((t, p) => t + (p.base ? 0 : p.w * p.h * Math.min(target, Math.sqrt(MAX_BASE_PIXELS / (p.w * p.h))) ** 2), 0);
     for (const p of near) {
       const cap = Math.sqrt(MAX_BASE_PIXELS / (p.w * p.h));
       const want = Math.min(target, cap) * 0.6;
-      if (!p.base) jobs.push({ kind: 'base', run: () => this._renderBase(p, want) });
+      if (p.base) continue;
+      const px = p.w * p.h * want * want;
+      if (px > room) break;
+      room -= px;
+      jobs.push({ kind: 'base', run: () => this._renderBase(p, want) });
     }
     return jobs;
   }
@@ -524,6 +550,7 @@ export class Viewer extends Emitter {
     await task.promise;
     if (!this.pages.includes(p)) return;
     this.postRender?.(c, scale); // 색 가리기 등 (main.js)
+    this._finishCanvas(c, p);
     this._freeBase(p);
     p.base = c;
     p.baseScale = scale;
@@ -553,6 +580,7 @@ export class Viewer extends Emitter {
     this._detailTask = null;
     if (!this.pages.includes(p)) return;
     this.postRender?.(c, scale);
+    this._finishCanvas(c, p);
     this._freeDetail(p);
     const ox = Math.floor(lx) / scale, oy = Math.floor(ly) / scale;
     c.style.left = ox + 'px';
@@ -562,6 +590,42 @@ export class Viewer extends Emitter {
     p.detail = c;
     p.detailKey = key;
     p.el.appendChild(c);
+  }
+
+  /** 다 그린 쪽 그림 마무리: 흑백 반전 굽기, 캔버스가 비워졌다 되살아나면 그 쪽 다시 그리기 */
+  _finishCanvas(c, p) {
+    c.classList.toggle('css-invert', this.darkPaper && !bakeDark(c));
+    c.addEventListener('contextrestored', () => {
+      if (p.base === c) { this._freeBase(p); p.el.classList.remove('rendered'); }
+      if (p.detail === c) this._freeDetail(p);
+      this.scheduleRender(0);
+    });
+  }
+
+  /** 흑백 반전 켜고 끄기: 쪽 그림을 새로 그림 */
+  setDarkPaper(on) {
+    on = !!on;
+    if (this.darkPaper === on) return;
+    this.darkPaper = on;
+    if (this.pdf && !this.surface) this.rerenderAll();
+  }
+
+  /** 지금 쪽 그림이 쓰는 픽셀 수 */
+  _pagePixels(p) { return (p.base ? p.base.width * p.base.height : 0) + (p.detail ? p.detail.width * p.detail.height : 0); }
+  pagePixels() { let t = 0; for (const p of this.pages) t += this._pagePixels(p); return t; }
+
+  /** 예산을 넘으면 화면에 안 보이는 쪽부터 (현재 쪽에서 먼 순서로) 그림을 버림 */
+  _enforceBudget() {
+    let total = this.pagePixels();
+    if (total <= PAGE_BUDGET) return;
+    const vis = new Set(this.visiblePages());
+    const cur = this.currentPage();
+    const list = this.pages.filter((p) => !vis.has(p) && this._pagePixels(p)).sort((a, b) => Math.abs(b.index - cur) - Math.abs(a.index - cur));
+    for (const p of list) {
+      if (total <= PAGE_BUDGET) break;
+      total -= this._pagePixels(p);
+      this._freeBase(p); this._freeDetail(p); p.el.classList.remove('rendered');
+    }
   }
 
   /** PDF 쪽 그림을 모두 다시 그림 (색 가리기 설정이 바뀐 경우 등) */
@@ -586,8 +650,14 @@ export class Viewer extends Emitter {
         if (p.base) { this._freeBase(p); p.el.classList.remove('rendered'); }
         this._freeDetail(p);
         if (p.proxy && p.index !== 0) { p.proxy.cleanup(); p.proxy = null; }
-      } else if (!vis.includes(p)) this._freeDetail(p);
+      } else if (!vis.includes(p)) {
+        this._freeDetail(p);
+        // 크게 확대했을 때 그린 고해상도 그림이 화면 밖에 남아 메모리를 차지하지 않게
+        const cap = Math.sqrt(MAX_BASE_PIXELS / (p.w * p.h)), want = Math.min(this.cam.z * this.dpr, cap);
+        if (p.base && p.baseScale > want * 2.2) { this._freeBase(p); p.el.classList.remove('rendered'); }
+      }
     }
+    this._enforceBudget();
   }
 
   // ───────────────────────── 필기 레이어 ─────────────────────────

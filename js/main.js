@@ -1449,6 +1449,7 @@ function applyPaper() {
   inkTheme.dark = dark;
   $('#editor').classList.toggle('paper-dark', dark);
   $('#btnPaper').classList.toggle('on', dark);
+  viewer.setDarkPaper(dark);
   viewer.requestInk(true);
 }
 $('#btnPaper').addEventListener('click', () => {

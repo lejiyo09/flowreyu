@@ -712,7 +712,7 @@ input[type=range] { accent-color: var(--accent); }
 /* ── 흑백 반전(어두운 종이): 흰 종이·검은 글씨 → 검은 종이·흰 글씨, 다른 색은 그대로 (인쇄·내보내기는 원래대로) ── */
 #editor.paper-dark .page { background: #141414; }
 /* PDF 쪽 그림: 밝기만 뒤집고 색상(빨강·파랑…)은 유지 */
-#editor.paper-dark .page:not(.surface-page) canvas { filter: invert(1) hue-rotate(180deg); }
+#editor.paper-dark .page:not(.surface-page) canvas.css-invert { filter: invert(1) hue-rotate(180deg); } /* 쪽 그림은 반전해서 구움 (viewer.bakeDark). 굽지 못하는 브라우저만 CSS 로 */
 #editor.paper-dark #cvBg { filter: invert(1) hue-rotate(180deg); }
 /* 형광펜: 어두운 바탕에서는 '곱하기' 대신 '스크린'이라야 보임 */
 #editor.paper-dark .layer.hl { mix-blend-mode: screen; opacity: 0.55; } /* 흰 글씨가 읽히게 조금 옅게 */
