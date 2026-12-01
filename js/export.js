@@ -2,7 +2,7 @@
 import {
   PDFDocument, PDFName, PDFString, rgb, pushGraphicsState, popGraphicsState, concatTransformationMatrix,
   moveTo, lineTo, stroke, setLineWidth, setLineCap, setLineJoin, LineCapStyle, LineJoinStyle,
-  setStrokingRgbColor, setGraphicsState, drawObject, setFillingRgbColor, closePath, fill,
+  setStrokingRgbColor, setGraphicsState, drawObject, setFillingRgbColor, closePath, fill, degrees,
 } from '../vendor/pdf-lib/pdf-lib.esm.min.js';
 import { itemPolygons, galleryContent } from './gallery.js';
 import { strokeRuns, shapePolylines, textLayout, drawItem, bbox, foldHidden, checkHeight, layerSorted, SOFT_FILL } from './ink.js';
@@ -210,6 +210,22 @@ export async function createSizedPdf(sizes, title = '그림') {
   return pdf.save();
 }
 
+/** 여러 파일을 한 PDF 로 합치기 (파일 열기: 일부·전부 합치기). parts: [{pdf: bytes} | {size: [w,h]}] → {bytes, counts: 부분마다 쪽 수} */
+export async function mergeParts(parts, title = '합친 노트') {
+  const out = await PDFDocument.create();
+  const counts = [];
+  for (const part of parts) {
+    if (part.size) { out.addPage(part.size); counts.push(1); continue; }
+    const src = await PDFDocument.load(part.pdf, { ignoreEncryption: true, updateMetadata: false });
+    const pages = await out.copyPages(src, src.getPageIndices());
+    for (const pg of pages) { if (part.rot) pg.setRotation(degrees((((pg.getRotation().angle + part.rot) % 360) + 360) % 360)); out.addPage(pg); }
+    counts.push(pages.length);
+  }
+  out.setTitle(title);
+  out.setProducer('FlexNote');
+  return { bytes: await out.save({ useObjectStreams: true }), counts };
+}
+
 export async function createBlankPdf(pageCount, template, size = 'A4') {
   const pdf = await PDFDocument.create();
   const [W, H] = PAGE_SIZES[size] || PAGE_SIZES.A4;
@@ -249,6 +265,16 @@ export async function reorderPdf(bytes, order) {
   const t = src.getTitle(); if (t) out.setTitle(t);
   out.setProducer('FlexNote');
   return out.save({ useObjectStreams: true });
+}
+
+/** 쪽 돌리기: indices 쪽을 delta(90 단위, 시계 방향 +) 만큼. 원본 내용은 그대로 두고 보기 회전만 바꿈 */
+export async function rotatePdfPages(bytes, indices, delta) {
+  const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  for (const i of indices) {
+    const pg = pdf.getPage(i);
+    pg.setRotation(degrees((((pg.getRotation().angle + delta) % 360) + 360) % 360));
+  }
+  return pdf.save({ useObjectStreams: true });
 }
 
 /** index 페이지 삭제 */

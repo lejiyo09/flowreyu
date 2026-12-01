@@ -784,3 +784,46 @@ input[type=range] { accent-color: var(--accent); }
 .thumbs-actions .btn { min-width: 0; padding-left: 8px; padding-right: 8px; }
 .thumbs-actions #btnAddPage span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thumbs-actions #btnThumbSel { flex: none; }
+
+/* 여러 파일 열기: 합치기·따로·일부만 */
+.mo-dlg { width: 520px; }
+@media (max-width: 600px) { .mo-dlg { width: calc(100vw - 16px); } }
+.mo-dlg .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.mo-dlg .hint[hidden] { display: none; }
+.mo-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 46vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.mo-list li { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); border-left: 4px solid var(--line); }
+.mo-list li[data-g="0"] { border-left-color: #1e63d6; }
+.mo-list li[data-g="1"] { border-left-color: #2e7d32; }
+.mo-list li[data-g="2"] { border-left-color: #fb8c00; }
+.mo-list li[data-g="3"] { border-left-color: #8e24aa; }
+.mo-list li[data-g="4"] { border-left-color: #e53935; }
+.mo-list li[data-g="5"] { border-left-color: #00897b; }
+.mo-kind { flex: none; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--surface); color: var(--muted); }
+.mo-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.mo-list .icon-btn.sm { width: 26px; height: 26px; flex: none; font-size: 13px; }
+.mo-grp { flex: none; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: inherit; padding: 0 4px; }
+.mo-solo { flex: none; font-size: 12px; color: var(--muted); padding: 0 6px; }
+.mo-summary { font-size: 13px; font-weight: 600; margin: 10px 0 0; }
+.doc-card.just-added { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mo-rot { position: relative; }
+.mo-rot.on { color: var(--accent); background: var(--accent-soft); }
+.mo-rot i { position: absolute; right: -4px; top: -6px; font-style: normal; font-size: 9px; font-weight: 700; background: var(--accent); color: #fff; border-radius: 6px; padding: 0 3px; line-height: 13px; }
+
+/* 설정 줄 정렬: 설명은 왼쪽을 다 쓰고, 오른쪽 조절기(스위치·선택·슬라이더·버튼)는 한 줄로 오른쪽 끝에 맞춤 */
+.dlg .row { padding: 7px 0; }
+.dlg .row > span:first-child { display: block; flex: 1 1 auto; min-width: 0; }
+.dlg .row > span:first-child small { display: block; line-height: 1.45; }
+.dlg .row > :last-child:not(:first-child) { flex: none; margin-left: auto; }
+.dlg .row-ctl { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.settings-dlg .row > select { width: 220px; max-width: 46%; }
+.settings-dlg .row > input[type=range] { width: 220px; max-width: 46%; }
+.settings-dlg .row .seg { flex: none; }
+@media (max-width: 600px) {
+  .dlg .row { flex-wrap: nowrap; }
+  .dlg .row > span:first-child { flex: 1 1 auto; }
+  .settings-dlg .row > select, .settings-dlg .row > input[type=range] { width: 46%; flex: none; }
+}
+@media (max-width: 420px) { /* 아주 좁으면 선택 칸·슬라이더는 설명 아래 한 줄 전체 */
+  .dlg .row:has(> select), .dlg .row:has(> input[type=range]) { flex-wrap: wrap; }
+  .settings-dlg .row > select, .settings-dlg .row > input[type=range] { width: 100%; max-width: 100%; flex: 1 1 100%; }
+}

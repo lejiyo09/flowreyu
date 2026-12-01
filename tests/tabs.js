@@ -16,9 +16,19 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
 
   // 여러 개 한 번에
   await page.setInputFiles('#fileInput', [h.S + '/sample.pdf', h.S + '/links.pdf']);
-  await page.waitForSelector('#editor:not([hidden])');
+  await page.waitForSelector('#multiOpenDlg[open]');
+  await page.click('#multiOpenDlg [data-mo=each]');
+  await page.click('#multiOpenDlg button[value=ok]');
+  await page.waitForTimeout(1500);
+  check('picking two PDFs (each) only adds them to the library', await page.locator('#library:not([hidden])').isVisible() && (await page.locator('.doc-card:not(.folder-card)').count()) === 2);
+  const openCard = async (name) => { await page.locator('.doc-card:not(.folder-card)', { hasText: name }).first().click(); await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(800); };
+  await openCard('sample');
+  await page.click('#btnBack');
+  await page.waitForSelector('#library:not([hidden])');
+  await openCard('links');
+  await page.click('#tabBar .tab:nth-child(1)');
   await page.waitForTimeout(1000);
-  check('picking two PDFs opens both as tabs, shows the first', JSON.stringify(await tabNames()) === '["sample","links"]' && (await current()) === 'sample' && (await pages()) === 6, JSON.stringify(await tabNames()));
+  check('opening both shows them as tabs', JSON.stringify(await tabNames()) === '["sample","links"]' && (await current()) === 'sample' && (await pages()) === 6, JSON.stringify(await tabNames()));
   check('tab bar visible with the current tab marked', await page.locator('#tabBar').isVisible() && (await page.textContent('#tabBar .tab.on .tab-name')) === 'sample');
   // 필기 → 다른 탭 → 돌아오기
   const vp = await page.locator('#viewport').boundingBox();

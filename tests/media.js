@@ -55,26 +55,64 @@ Image.new('RGB', (200, 400), (240, 200, 30)).save(sys.argv[3])
   await page.click('#btnBack');
   await page.waitForSelector('#library:not([hidden])');
 
-  // ── 파일 열기로 그림 ──
+  // ── 여러 파일 열기: 모두 합치기 / 각각 / 일부만 (노트만 만들고 열지 않음) ──
+  const docs = () => E(async () => (await __flexnote.store.listDocs()).map((d) => ({ id: d.id, name: d.name, n: d.pageCount, kind: d.kind || 'pdf' })));
+  const pagesOf = (id) => E(async (id) => (await __flexnote.store.loadPages(id)).map((r) => [r.page, r.items.filter((i) => i.t === 'im').length]), id);
+  let d0 = await docs();
   await page.setInputFiles('#fileInput', [h.S + '/pic1.png', h.S + '/pic2.png']);
-  await page.waitForSelector('#imgOpenDlg[open]');
-  check('opening several images asks: separate notes or one note', await page.locator('#imgOpenDlg button[value=each]').isVisible() && await page.locator('#imgOpenDlg button[value=one]').isVisible());
-  await page.click('#imgOpenDlg button[value=one]');
+  await page.waitForSelector('#multiOpenDlg[open]');
+  check('opening several files asks: all in one / each / some', await page.locator('#multiOpenDlg [data-mo=one]').isVisible() && await page.locator('#multiOpenDlg [data-mo=each]').isVisible() && await page.locator('#multiOpenDlg [data-mo=some]').isVisible());
+  await page.click('#multiOpenDlg [data-mo=one]');
+  await page.click('#multiOpenDlg button[value=ok]');
+  await page.waitForTimeout(1500);
+  check('notes are only created, not opened (stay in library)', await page.locator('#library:not([hidden])').isVisible() && await page.locator('#editor[hidden]').count() === 1);
+  let d1 = await docs();
+  let nw = d1.filter((d) => !d0.some((x) => x.id === d.id));
+  check('all in one: one note with a page per image', nw.length === 1 && nw[0].n === 2, JSON.stringify(nw));
+  const sizes = await E(async (id) => { const b = await __flexnote.store.getFile(id); return Array.from(new Uint8Array(await b.arrayBuffer())); }, nw[0]?.id).then(async (arr) => { const { PDFDocument } = require('pdf-lib'); const d = await PDFDocument.load(Uint8Array.from(arr)); return d.getPages().map((p) => { const s = p.getSize(); return [Math.round(s.width), Math.round(s.height)]; }); }).catch((e) => String(e));
+  check('page follows image shape', Array.isArray(sizes) && sizes[0][1] < sizes[0][0] && sizes[1][1] > sizes[1][0], JSON.stringify(sizes));
+  check('new note highlighted in the library', await page.locator(`.doc-card.just-added[data-id="${nw[0]?.id}"]`).count() === 1);
+
+  d0 = await docs();
+  await page.setInputFiles('#fileInput', [h.S + '/pic1.png', h.S + '/pic2.png']);
+  await page.waitForSelector('#multiOpenDlg[open]');
+  await page.click('#multiOpenDlg [data-mo=each]');
+  await page.click('#multiOpenDlg button[value=ok]');
+  await page.waitForTimeout(1500);
+  nw = (await docs()).filter((d) => !d0.some((x) => x.id === d.id));
+  check('each: one note per file', nw.length === 2 && await page.locator('#library:not([hidden])').isVisible(), JSON.stringify(nw));
+
+  // 일부만: [그림1, PDF, 그림2, Word] → 그림1+PDF 한 노트, 그림2 따로, Word 는 늘 따로
+  d0 = await docs();
+  await page.setInputFiles('#fileInput', [h.S + '/pic1.png', h.S + '/sample.pdf', h.S + '/pic2.png', h.S + '/sample.docx']);
+  await page.waitForSelector('#multiOpenDlg[open]');
+  check('Word file marked as always separate', await page.locator('#moList li:nth-child(4) .mo-solo').count() === 1 && await page.locator('#moList li:nth-child(4) select').count() === 0);
+  await page.click('#multiOpenDlg [data-mo=each]');
+  await page.selectOption('#moList li:nth-child(2) select', '0'); // PDF → 노트 1 (그림1 과 같은 노트)
+  check('changing a file\'s note switches to "some"', await page.locator('#multiOpenDlg [data-mo=some].on').count() === 1);
+  check('summary counts notes', /노트 3개/.test(await page.textContent('#moSummary')), await page.textContent('#moSummary'));
+  // 순서 바꾸기: PDF 를 위로 → PDF 쪽이 앞
+  await page.click('#moList li:nth-child(2) [data-mv="-1"]');
+  await page.click('#multiOpenDlg button[value=ok]');
+  await page.waitForTimeout(2500);
+  nw = (await docs()).filter((d) => !d0.some((x) => x.id === d.id));
+  const merged = nw.find((d) => /외 1개/.test(d.name));
+  check('some: 3 notes (merged + image + Word)', nw.length === 3 && !!merged && nw.some((d) => d.kind === 'typing'), JSON.stringify(nw));
+  const mp = merged ? await pagesOf(merged.id) : [];
+  check('merged note: PDF pages first, then the image on the last page', merged && mp.length === 1 && mp[0][0] === merged.n - 1 && merged.n > 2, JSON.stringify({ merged, mp }));
+  await page.click(`.doc-card[data-id="${merged?.id}"]`);
   await page.waitForSelector('#editor:not([hidden])');
   await page.waitForTimeout(1200);
-  const one = await E(() => ({ pages: __flexnote.viewer.pages.length, sizes: __flexnote.viewer.pages.map((p) => [Math.round(p.w), Math.round(p.h)]), im: [0, 1].map((k) => __flexnote.state.doc.items(k).filter((i) => i.t === 'im').length) }));
-  check('one note: each image on its own page (page follows image shape)', one.pages === 2 && one.im[0] === 1 && one.im[1] === 1 && one.sizes[0][1] < one.sizes[0][0] && one.sizes[1][1] > one.sizes[1][0], JSON.stringify(one));
+  check('merged note opens with all pages', await E(() => __flexnote.viewer.pages.length) === merged?.n);
   await page.click('#btnBack');
   await page.waitForSelector('#library:not([hidden])');
-  const n0 = await page.locator('.doc-card').count();
+  // 취소하면 아무것도 안 만듦
+  d0 = await docs();
   await page.setInputFiles('#fileInput', [h.S + '/pic1.png', h.S + '/pic2.png']);
-  await page.waitForSelector('#imgOpenDlg[open]');
-  await page.click('#imgOpenDlg button[value=each]');
-  await page.waitForSelector('#editor:not([hidden])');
-  await page.waitForTimeout(1200);
-  await page.click('#btnBack');
-  await page.waitForSelector('#library:not([hidden])');
-  check('separate notes: one note per image', (await page.locator('.doc-card').count()) === n0 + 2);
+  await page.waitForSelector('#multiOpenDlg[open]');
+  await page.click('#multiOpenDlg footer button[value=cancel]');
+  await page.waitForTimeout(500);
+  check('cancel creates nothing', (await docs()).length === d0.length);
 
   // ── 쪽 패널: 꾹 눌러 끌어 옮기기 ──
   await page.setInputFiles('#fileInput', h.S + '/sample.pdf');

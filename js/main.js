@@ -599,42 +599,69 @@ async function importHwpFile(file) {
  * 그림 → 페이지 노트: 그림마다 한 쪽(폭 A4, 높이는 그림 비율), 그 쪽을 그림으로 채움 (원본 그대로 보관 — GIF 는 움직임)
  * 그 위에 필기·확대·PDF 내보내기 모두 보통 노트처럼
  */
-async function createImageNote(files, name) {
-  const W = 595.28;
-  const prepared = [];
-  for (const f of files) {
-    let bmp;
-    try { bmp = await createImageBitmap(f); } catch { throw new Error(`"${f.name}" 은(는) 이 브라우저가 읽을 수 없는 그림 형식입니다`); }
-    let blob = f, w = bmp.width, h = bmp.height;
-    const gif = f.type === 'image/gif' && f.size <= 20 * 1024 * 1024;
-    if (!gif && (!/^image\/(png|jpeg)$/.test(f.type) || Math.max(w, h) > MAX_IMAGE_SIDE * 1.5)) { // 그 밖 형식·아주 큰 그림은 PNG/JPEG 로
-      const k = Math.min(1, (MAX_IMAGE_SIDE * 1.5) / Math.max(w, h));
-      const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
-      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-      blob = await new Promise((r) => c.toBlob(r, f.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.92));
-      w = c.width; h = c.height;
-    }
-    bmp.close?.();
-    prepared.push({ blob, w, h, gif, pageH: Math.max(40, Math.round((W * h / w) * 100) / 100) });
+/** 그림 하나 → 쪽에 붙일 준비 (PNG/JPEG/GIF 는 그대로, 그 밖·아주 큰 그림은 변환) */
+async function prepareImage(f, W) {
+  let bmp;
+  try { bmp = await createImageBitmap(f); } catch { throw new Error(`"${f.name}" 은(는) 이 브라우저가 읽을 수 없는 그림 형식입니다`); }
+  let blob = f, w = bmp.width, h = bmp.height;
+  const gif = f.type === 'image/gif' && f.size <= 20 * 1024 * 1024;
+  if (!gif && (!/^image\/(png|jpeg)$/.test(f.type) || Math.max(w, h) > MAX_IMAGE_SIDE * 1.5)) {
+    const k = Math.min(1, (MAX_IMAGE_SIDE * 1.5) / Math.max(w, h));
+    const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    blob = await new Promise((r) => c.toBlob(r, f.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.92));
+    w = c.width; h = c.height;
   }
-  const { createSizedPdf } = await import('./export.js');
-  const bytes = await createSizedPdf(prepared.map((x) => [W, x.pageH]), name);
+  bmp.close?.();
+  return { blob, w, h, gif, pageH: Math.max(40, Math.round((W * h / w) * 100) / 100) };
+}
+
+/**
+ * PDF·그림 여러 개를 한 노트로 (파일 순서대로 쪽을 이어 붙임). 그림은 그림마다 한 쪽(폭 A4, 높이는 그림 비율), PDF 는 원본 쪽 그대로.
+ * → 노트 id (열지는 않음)
+ */
+async function createMergedNote(files, name, rots = []) {
+  const W = 595.28;
+  const parts = [];
+  for (let fi = 0; fi < files.length; fi++) {
+    const f = files[fi], rot = rots[fi] || 0;
+    if (isImageFile(f)) {
+      let img = await prepareImage(f, W);
+      if (rot) { // 돌려서 열기 (GIF 는 첫 장면 그림이 됨)
+        const r = await rotateImageBlob(img.blob, rot);
+        img = { blob: r.blob, w: r.w, h: r.h, gif: false, pageH: Math.max(40, Math.round((W * r.h / r.w) * 100) / 100) };
+      }
+      parts.push({ img });
+    } else {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      if (!String.fromCharCode(...buf.subarray(0, 1024)).includes('%PDF')) throw new Error(`"${f.name}" 은(는) PDF 파일이 아닙니다`);
+      parts.push({ pdf: buf, rot });
+    }
+  }
+  const { mergeParts } = await import('./export.js');
+  const { bytes, counts } = await mergeParts(parts.map((x) => (x.img ? { size: [W, x.img.pageH] } : { pdf: x.pdf, rot: x.rot })), name);
   const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  const id = await importPdfBytes(buf, name, { fromImages: prepared.length, galleryChecked: true });
-  try { // 표지: 첫 그림
-    const b0 = await createImageBitmap(prepared[0].blob);
+  const allImg = parts.every((x) => x.img);
+  const id = await importPdfBytes(buf, name, allImg ? { fromImages: parts.length, galleryChecked: true } : { mergedFrom: files.length });
+  if (parts[0].img) try { // 표지: 첫 그림
+    const b0 = await createImageBitmap(parts[0].img.blob);
     const c = document.createElement('canvas'); c.width = 300; c.height = 400;
     const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 300, 400);
     const k = 300 / b0.width; ctx.drawImage(b0, 0, 0, 300, b0.height * k); b0.close?.();
     await store.patchDoc(id, { thumb: c.toDataURL('image/jpeg', 0.75) });
   } catch { /* 표지 없어도 됨 */ }
   const records = [];
-  for (let i = 0; i < prepared.length; i++) {
-    const x = prepared[i], bid = uid('img');
-    await store.putBlob({ id: bid, docId: id, data: x.blob, w: x.w, h: x.h });
-    records.push({ page: i, items: [{ id: uid('im'), t: 'im', x: 0, y: 0, w: W, h: x.pageH, blob: bid, ...(x.gif ? { gif: 1 } : {}) }], rev: 1 });
+  let page = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const x = parts[i].img;
+    if (x) {
+      const bid = uid('img');
+      await store.putBlob({ id: bid, docId: id, data: x.blob, w: x.w, h: x.h });
+      records.push({ page, items: [{ id: uid('im'), t: 'im', x: 0, y: 0, w: W, h: x.pageH, blob: bid, ...(x.gif ? { gif: 1 } : {}) }], rev: 1 });
+    }
+    page += counts[i];
   }
-  await store.savePages(id, records);
+  if (records.length) await store.savePages(id, records);
   return id;
 }
 
@@ -676,41 +703,123 @@ $('#btnOpenPdf').addEventListener('click', () => $('#fileInput').click());
 $('#fileInput').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; importFiles(fs); });
 
 /** PDF 여러 개를 한 번에: 모두 가져와 탭으로 열어 두고 첫 파일을 보여 줌 */
+/** 파일 열기. 하나면 바로 열고, 여러 개면 "합치기/따로/일부만" 을 고른 뒤 노트만 만들어 둠 (열지 않음) */
 async function importFiles(files) {
   files = files.filter(OPENABLE);
-  const imgs = files.filter(isImageFile);
-  if (imgs.length) { // 그림: 여러 장이면 각각 노트 / 한 노트에 이어서 중 고르기
-    files = files.filter((f) => !isImageFile(f));
-    let mode = 'each';
-    if (imgs.length > 1) {
-      $('#ioCount').textContent = `그림 ${imgs.length}장`;
-      const dlg = $('#imgOpenDlg');
-      dlg.showModal();
-      mode = await new Promise((res) => dlg.addEventListener('close', () => res(dlg.returnValue), { once: true }));
-      if (mode !== 'each' && mode !== 'one') { if (files.length) importFiles(files); return; }
-    }
-    const ids = [];
-    try {
-      if (mode === 'one') { busy(`그림 ${imgs.length}장을 한 노트로…`); ids.push(await createImageNote(imgs, imgs[0].name.replace(/\.[^.]+$/, '') + (imgs.length > 1 ? ` 외 ${imgs.length - 1}장` : ''))); }
-      else for (let i = 0; i < imgs.length; i++) { busy(`그림 노트 만드는 중… ${i + 1}/${imgs.length}`); ids.push(await createImageNote([imgs[i]], imgs[i].name.replace(/\.[^.]+$/, ''))); }
-    } catch (e) { console.error(e); toast('그림을 열 수 없습니다: ' + (e?.message || e), { error: true, ms: 5000 }); }
-    busy(null);
-    for (const f of files) { try { ids.push(await importOne(f)); } catch (e) { console.error(e); toast(`열지 못한 파일: ${f.name}`, { error: true }); } }
-    for (const id of ids) { const m = await store.getDoc(id).catch(() => null); if (m) addTab(m); }
-    if (ids.length) { await openDoc(ids[0]); if (ids.length > 1) toast(`${ids.length}개 노트를 탭으로 열었습니다`, { ms: 2200 }); }
+  if (!files.length) return;
+  if (files.length === 1) {
+    const f = files[0];
+    if (!isImageFile(f)) return importFile(f);
+    busy('그림 노트 만드는 중…');
+    try { const id = await createMergedNote([f], f.name.replace(/\.[^.]+$/, '')); busy(null); await openDoc(id); }
+    catch (e) { busy(null); console.error(e); toast('그림을 열 수 없습니다: ' + (e?.message || e), { error: true, ms: 5000 }); }
     return;
   }
-  if (files.length <= 1) { if (files[0]) importFile(files[0]); return; }
+  const plan = await askMultiOpen(files);
+  if (!plan) return;
   const ids = [], failed = [];
-  for (let i = 0; i < files.length; i++) {
-    busy(`파일 불러오는 중… ${i + 1}/${files.length} "${files[i].name}"`);
-    try { ids.push(await importOne(files[i])); }
-    catch (e) { console.error(e); failed.push(e.friendly ? `${files[i].name} (${extOf(files[i])} 미지원)` : files[i].name); }
+  for (let g = 0; g < plan.length; g++) {
+    const grp = plan[g];
+    busy(`노트 만드는 중… ${g + 1}/${plan.length}` + (grp.length > 1 ? ` (파일 ${grp.length}개 합치는 중)` : ` "${grp[0].f.name}"`));
+    try {
+      const fs = grp.map((x) => x.f), rots = grp.map((x) => x.rot);
+      if (fs.length > 1 || isImageFile(fs[0]) || rots[0]) {
+        const base = fs[0].name.replace(/\.[^.]+$/, '');
+        ids.push(await createMergedNote(fs, fs.length > 1 ? `${base} 외 ${fs.length - 1}개` : base, rots));
+      } else ids.push(await importOne(fs[0]));
+    } catch (e) {
+      console.error(e);
+      const f0 = grp[0].f;
+      failed.push(grp.length > 1 ? `${f0.name} 외 ${grp.length - 1}개 (${e?.message || e})` : e.friendly ? `${f0.name} (${extOf(f0)} 미지원)` : f0.name);
+    }
   }
   busy(null);
-  for (const id of ids) { const m = await store.getDoc(id).catch(() => null); if (m) addTab(m); }
-  if (failed.length) toast(`열지 못한 파일: ${failed.join(', ')}`, { error: true, ms: 6000 });
-  if (ids.length) { await openDoc(ids[0]); toast(`파일 ${ids.length}개를 탭으로 열었습니다`, { ms: 2200 }); }
+  await renderLibrary();
+  for (const id of ids) document.querySelector(`.doc-card[data-id="${id}"]`)?.classList.add('just-added');
+  if (failed.length) toast(`만들지 못한 노트: ${failed.join(', ')}`, { error: true, ms: 6000 });
+  if (ids.length) toast(`노트 ${ids.length}개를 만들었습니다 · 목록에서 눌러 여세요`, { ms: 2600 });
+}
+
+/** 여러 파일: 어떻게 노트로 만들지 고르는 창 → 노트마다 파일 묶음 [[file...], ...] (취소면 null) */
+const MERGEABLE = (f) => isImageFile(f) || extOf(f) === 'pdf' || /pdf$/i.test(f.type);
+function askMultiOpen(files) {
+  const dlg = $('#multiOpenDlg'), list = $('#moList');
+  let rows = files.map((f, i) => ({ f, g: i, merge: MERGEABLE(f), rot: 0 }));
+  const kindOf = (f) => (isImageFile(f) ? '그림' : MERGEABLE(f) ? 'PDF' : extOf(f) === 'docx' ? 'Word' : /hwp/.test(extOf(f)) ? '한글' : extOf(f).toUpperCase());
+  const setMode = (m) => {
+    let n = 0;
+    rows.forEach((r) => { r.g = !r.merge ? -1 : m === 'one' ? 0 : n++; });
+    if (m === 'one') n = 1;
+    dlg.dataset.mode = m;
+    render();
+  };
+  // 묶음 번호를 1부터 빈틈없이 다시 매김 (목록에 처음 나오는 순서대로)
+  const groups = () => {
+    const map = new Map(), out = [];
+    rows.forEach((r) => {
+      const x = { f: r.f, rot: r.rot };
+      if (!r.merge) { out.push([x]); return; }
+      if (!map.has(r.g)) { map.set(r.g, out.length); out.push([]); }
+      out[map.get(r.g)].push(x);
+    });
+    return out;
+  };
+  const render = () => {
+    const mg = [...new Set(rows.filter((r) => r.merge).map((r) => r.g))];
+    const label = new Map(mg.map((g, k) => [g, k + 1]));
+    const nMerge = rows.filter((r) => r.merge).length;
+    list.innerHTML = '';
+    rows.forEach((r, i) => {
+      const li = document.createElement('li');
+      li.dataset.i = i;
+      if (r.merge) li.dataset.g = (label.get(r.g) - 1) % 6;
+      const opts = r.merge
+        ? Array.from({ length: Math.max(mg.length + 1, 1) }, (_, k) => `<option value="${k}" ${label.get(r.g) === k + 1 ? 'selected' : ''}>${k < mg.length ? `노트 ${k + 1}` : '새 노트'}</option>`).join('')
+        : '';
+      li.innerHTML = `<span class="mo-kind">${kindOf(r.f)}</span><span class="mo-name"></span>
+        ${r.merge ? `<button type="button" class="icon-btn sm mo-rot${r.rot ? ' on' : ''}" data-rot title="오른쪽으로 90° 돌려서 열기">↻${r.rot ? `<i>${r.rot}°</i>` : ''}</button>` : ''}
+        <button type="button" class="icon-btn sm" data-mv="-1" title="위로" ${i ? '' : 'disabled'}>↑</button><button type="button" class="icon-btn sm" data-mv="1" title="아래로" ${i < rows.length - 1 ? '' : 'disabled'}>↓</button>
+        ${r.merge ? `<select class="mo-grp" title="이 파일을 넣을 노트">${opts}</select>` : '<span class="mo-solo" title="Word·한글 문서는 원래 형식으로 편집하려고 다른 파일과 합치지 않습니다">따로</span>'}`;
+      li.querySelector('.mo-name').textContent = r.f.name;
+      list.appendChild(li);
+    });
+    const gs = groups(), merged = gs.filter((g) => g.length > 1).length;
+    $('#moSummary').textContent = `노트 ${gs.length}개를 만듭니다` + (merged ? ` · 그중 ${merged}개는 파일을 합친 노트` : '') + ' · 만든 뒤 바로 열지 않고 목록에만 넣어요';
+    dlg.querySelectorAll('[data-mo]').forEach((b) => b.classList.toggle('on', b.dataset.mo === dlg.dataset.mode));
+    $('#moMergeHint').hidden = nMerge === rows.length;
+    $('#moCount').textContent = `파일 ${rows.length}개`;
+  };
+  const onClick = (e) => {
+    const m = e.target.closest('[data-mo]');
+    if (m) { setMode(m.dataset.mo); return; }
+    const rb = e.target.closest('[data-rot]');
+    if (rb) { const r = rows[+rb.closest('li').dataset.i]; r.rot = (r.rot + 90) % 360; render(); return; }
+    const mv = e.target.closest('[data-mv]');
+    if (mv) {
+      const i = +mv.closest('li').dataset.i, j = i + +mv.dataset.mv;
+      [rows[i], rows[j]] = [rows[j], rows[i]];
+      render();
+    }
+  };
+  const onChange = (e) => {
+    const sel = e.target.closest('.mo-grp');
+    if (!sel) return;
+    const r = rows[+sel.closest('li').dataset.i];
+    const mg = [...new Set(rows.filter((x) => x.merge).map((x) => x.g))];
+    const k = +sel.value;
+    r.g = k < mg.length ? mg[k] : Math.max(...rows.map((x) => x.g)) + 1;
+    dlg.dataset.mode = 'some';
+    render();
+  };
+  dlg.addEventListener('click', onClick);
+  dlg.addEventListener('change', onChange);
+  setMode(rows.filter((r) => r.merge).length > 1 ? 'one' : 'each');
+  dlg.showModal();
+  return new Promise((res) => dlg.addEventListener('close', () => {
+    dlg.removeEventListener('click', onClick);
+    dlg.removeEventListener('change', onChange);
+    res(dlg.returnValue === 'ok' ? groups() : null);
+  }, { once: true }));
 }
 document.addEventListener('dragover', (e) => { if (state.screen === 'library') { e.preventDefault(); document.body.classList.add('drag-over'); } });
 document.addEventListener('dragleave', () => document.body.classList.remove('drag-over'));
@@ -2399,6 +2508,76 @@ async function movePages(order, pages, target) {
   const ok = await rearrangePages(order, `${pages.length}쪽 옮기는 중…`, target, thumbs.selMode || pages.length > 1 ? pages.map((_, k) => target + k) : null);
   if (ok) toast(pages.length > 1 ? `${pages.length}쪽을 ${target + 1}쪽 자리로 옮겼습니다` : `${pages[0] + 1}쪽을 ${target + 1}쪽 자리로 옮겼습니다`, { ms: 2200 });
 }
+// ── 쪽 90° 돌리기 (필기·그림도 같이 돌림) ──
+/** 그림 blob 을 90° 단위로 돌린 새 blob (PNG, JPEG 는 JPEG) */
+async function rotateImageBlob(blob, rot) {
+  const bmp = await createImageBitmap(blob);
+  const q = ((rot / 90) % 4 + 4) % 4, swap = q % 2 === 1;
+  const c = document.createElement('canvas');
+  c.width = swap ? bmp.height : bmp.width; c.height = swap ? bmp.width : bmp.height;
+  const ctx = c.getContext('2d');
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((q * Math.PI) / 2);
+  ctx.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+  bmp.close?.();
+  const type = blob.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  return { blob: await new Promise((r) => c.toBlob(r, type, 0.92)), w: c.width, h: c.height };
+}
+/**
+ * 한 쪽의 필기를 90° 돌림 (W0×H0 쪽 → H0×W0). dir 1 = 시계 방향, -1 = 반시계.
+ * 점 필기·직선·도형은 그대로 돌리고(90° 라 사각형·타원도 도형 그대로), 그림은 그림 자체를 돌려 새로 저장,
+ * 글상자·포스트잇·표·체크리스트·링크는 똑바로 선 채로 중심만 따라감. 움직이는 GIF 는 움직임을 지키려고 똑바로 둠
+ */
+async function rotatePageItems(items, W0, H0, dir, docId) {
+  const P = dir > 0 ? (x, y) => [H0 - y, x] : (x, y) => [y, W0 - x];
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const out = [];
+  for (const it of items) {
+    if (it.t === 's') { const pts = it.pts.slice(); for (let i = 0; i < pts.length; i += 3) { const [x, y] = P(pts[i], pts[i + 1]); pts[i] = r2(x); pts[i + 1] = r2(y); } out.push({ ...it, pts }); continue; }
+    if (it.t === 'fp') { const pts = it.pts.slice(); for (let i = 0; i < pts.length; i += 2) { const [x, y] = P(pts[i], pts[i + 1]); pts[i] = r2(x); pts[i + 1] = r2(y); } out.push({ ...it, pts }); continue; }
+    if (it.t === 'sh') { const [x1, y1] = P(it.x1, it.y1), [x2, y2] = P(it.x2, it.y2); out.push({ ...it, x1: r2(x1), y1: r2(y1), x2: r2(x2), y2: r2(y2) }); continue; }
+    const b = it.t === 'im' ? { x: it.x, y: it.y, w: it.w, h: it.h } : bbox(it); // 그림은 둘레 여유 없이 정확한 상자
+    const [cx, cy] = P(b.x + b.w / 2, b.y + b.h / 2);
+    if (it.t === 'im' && !it.gif) {
+      try {
+        const rec = await store.getBlob(it.blob);
+        if (rec?.data) {
+          const r = await rotateImageBlob(rec.data, dir * 90);
+          const bid = uid('img');
+          await store.putBlob({ id: bid, docId, data: r.blob, w: r.w, h: r.h });
+          out.push({ ...it, blob: bid, w: it.h, h: it.w, x: r2(cx - it.h / 2), y: r2(cy - it.w / 2) });
+          continue;
+        }
+      } catch (e) { console.warn('그림 돌리기 실패', e); }
+    }
+    out.push('x' in it ? { ...it, x: r2(it.x + cx - (b.x + b.w / 2)), y: r2(it.y + cy - (b.y + b.h / 2)) } : it);
+  }
+  return out;
+}
+async function rotatePages(pages, dir = 1) {
+  const doc = state.doc;
+  if (!doc || viewer.surface || !pages.length) return false;
+  busy(`${pages.length}쪽 돌리는 중…`);
+  const next = new Map();
+  for (const k of pages) {
+    const p = viewer.pages[k];
+    if (doc.items(k).length) next.set(k, await rotatePageItems(doc.items(k), p.w, p.h, dir, doc.id));
+  }
+  busy(null);
+  const keep = viewer.currentPage?.() ?? pages[0];
+  const ok = await restructure(`${pages.length}쪽 돌리는 중…`, (ex, bytes) => ex.rotatePdfPages(bytes, pages, dir * 90), (i) => i, typeof keep === 'number' ? keep : pages[0]);
+  if (!ok) return false;
+  for (const [k, items] of next) doc.setItems(k, items, { record: false });
+  // 돌리기 전 좌표로 되돌리는 실행 취소 기록은 버림 (쪽 돌리기는 실행 취소 대신 반대로 한 번 더 돌리기)
+  const drop = (stack) => stack.filter((entry) => !entry.some((e) => pages.includes(e.page)));
+  doc.undoStack = drop(doc.undoStack); doc.redoStack = drop(doc.redoStack);
+  doc.emit('history');
+  await doc.flush();
+  if (thumbs.selMode || thumbs.sel.size) thumbs.setSelection(pages);
+  toast(`${pages.length > 1 ? `${pages.length}쪽` : `${pages[0] + 1}쪽`}을 ${dir > 0 ? '오른쪽' : '왼쪽'}으로 90° 돌렸습니다`, { ms: 2000 });
+  return true;
+}
+
 // ── 노트 화면 어디서든: 쪽을 꾹 눌러(손가락 꾹 누르기 기본 · 펜 꾹 누르기에도 지정 가능) 그대로 끌어 옮기기 ──
 // 쪽 패널에서 여러 쪽을 골라 두었고 그중 하나를 누르면 고른 쪽 전부를 옮김
 let pageDrag = null;
@@ -2525,6 +2704,7 @@ $('#thumbSelBar').addEventListener('click', async (e) => {
     if (!confirm(`${sel.length}쪽(${sel.map((k) => k + 1).join(', ')})을 삭제할까요?${ink ? `\n이 쪽들의 필기 ${ink}개도 함께 삭제됩니다.` : ''}\n페이지 삭제는 실행 취소할 수 없습니다.`)) return;
     if (await rearrangePages(rest, `${sel.length}쪽 삭제 중…`, Math.max(0, Math.min(sel[0], rest.length - 1)), [])) toast(`${sel.length}쪽을 삭제했습니다`);
   } else if (a === 'pdf') exportSelectedPages(sel);
+  else if (a === 'rotR' || a === 'rotL') rotatePages(sel, a === 'rotR' ? 1 : -1);
 });
 /** 선택한 쪽만 PDF (필기 포함) */
 async function exportSelectedPages(sel) {

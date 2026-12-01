@@ -231,6 +231,8 @@
         <button class="btn sm" data-ts="first" title="선택한 쪽을 맨 앞으로">맨 앞</button>
         <button class="btn sm" data-ts="last" title="선택한 쪽을 맨 뒤로">맨 뒤</button>
         <button class="btn sm" data-ts="dup" title="선택한 쪽 복제 (필기 포함, 바로 뒤에)">복제</button>
+        <button class="btn sm" data-ts="rotL" title="선택한 쪽을 왼쪽으로 90° 돌리기 (필기 포함)">↺ 90°</button>
+        <button class="btn sm" data-ts="rotR" title="선택한 쪽을 오른쪽으로 90° 돌리기 (필기 포함)">↻ 90°</button>
         <button class="btn sm" data-ts="pdf" title="선택한 쪽만 PDF 로 내보내기 (필기 포함)">PDF</button>
         <button class="btn sm danger" data-ts="del" title="선택한 쪽 삭제">삭제</button>
         <button class="btn sm" data-ts="all" title="모두 선택">전체</button>
@@ -482,7 +484,7 @@
           </div>
         </div>
         <div class="row"><span>흑백 반전<small>검은 종이·흰 글씨로 보기 (다른 색은 그대로, 인쇄·내보내기는 원래대로). 위쪽 바 ◧ 버튼과 같음</small></span><input type="checkbox" class="switch" data-setting="paperDark"></div>
-        <div class="row"><span>색 가리기 (암기)<small>고른 색의 글자·필기를 회색으로 가림. 색 고르기는 위쪽 바의 가리기 버튼 (휴대폰은 아래 버튼)</small></span><span><input type="checkbox" class="switch" data-setting="maskOn"> <button type="button" class="btn sm" id="btnMaskColors">색 고르기</button></span></div>
+        <div class="row"><span>색 가리기 (암기)<small>고른 색의 글자·필기를 회색으로 가림. 색 고르기는 위쪽 바의 가리기 버튼 (휴대폰은 아래 버튼)</small></span><span class="row-ctl"><button type="button" class="btn sm" id="btnMaskColors">색 고르기</button><input type="checkbox" class="switch" data-setting="maskOn"></span></div>
         <div class="row"><span>글래스 디자인<small>반투명 유리 느낌의 도구 모음·패널 (배경 흐림). 오래된 기기에서는 조금 느려질 수 있음</small></span><input type="checkbox" class="switch" data-setting="glass"></div>
         <div class="row"><span>도구 모음 위치<small>도구 모음 맨 앞 손잡이(⋮⋮)를 끌어 옮기고, 탭하면 가로/세로가 바뀝니다</small></span><button type="button" class="btn sm" id="btnTbReset">아래로 되돌리기</button></div>
         <div class="row"><span>글래스 투명도 <b data-out="glassClear"></b><small>높을수록 뒤가 많이 비침 (글래스 디자인을 켰을 때)</small></span><input type="range" min="0" max="90" step="5" data-setting="glassClear"></div>
@@ -757,11 +759,21 @@
     <footer class="dlg-foot"><button class="btn" value="cancel">취소</button><button class="btn primary" value="ok">넣기</button></footer>
   </form>
 </dialog>
-<dialog id="imgOpenDlg" class="dlg small-dlg">
+<dialog id="multiOpenDlg" class="dlg mo-dlg">
   <form method="dialog" class="dlg-inner">
-    <header class="dlg-head"><h2>그림 열기 · <span id="ioCount"></span></h2><button class="icon-btn" value="cancel" title="닫기"><svg><use href="#i-close"/></svg></button></header>
-    <div class="dlg-body"><p>여러 그림을 어떻게 열까요?</p></div>
-    <footer class="dlg-foot"><button class="btn" value="each">각각 다른 노트로</button><button class="btn primary" value="one">한 노트에 이어서 (그림마다 한 쪽)</button></footer>
+    <header class="dlg-head"><h2>여러 파일 열기 · <span id="moCount"></span></h2><button class="icon-btn" value="cancel" title="닫기"><svg><use href="#i-close"/></svg></button></header>
+    <div class="dlg-body">
+      <div class="mo-modes seg">
+        <button type="button" data-mo="one">모두 한 노트로</button>
+        <button type="button" data-mo="each">각각 따로</button>
+        <button type="button" data-mo="some">일부만 합치기</button>
+      </div>
+      <p class="hint">파일마다 넣을 노트를 고르면 같은 노트끼리 합쳐져요. 합칠 때는 목록 순서대로 쪽이 이어지고, ↑↓ 로 순서를, ↻ 로 방향(90°씩)을 바꿀 수 있어요.</p>
+      <p class="hint" id="moMergeHint">Word·한글 문서는 원래 형식으로 편집할 수 있게 따로 노트가 돼요 (PDF·그림만 합칠 수 있어요).</p>
+      <ol id="moList" class="mo-list"></ol>
+      <p id="moSummary" class="mo-summary"></p>
+    </div>
+    <footer class="dlg-foot"><button class="btn" value="cancel">취소</button><button class="btn primary" value="ok">노트 만들기</button></footer>
   </form>
 </dialog>
 <input type="file" id="hwpImageInput" accept="image/png,image/jpeg" hidden>
