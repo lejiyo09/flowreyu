@@ -40,7 +40,7 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   const meta = await page.evaluate(() => __flexnote.state.doc.meta);
   check('typing note created (kind/noteType typing, no PDF)', meta.kind === 'typing' && meta.noteType === 'typing' && meta.page.size === 'A4');
   check('editor opts out of Grammarly-style overlays (they misplace underlines on the zoomed page)', await page.evaluate(() => document.querySelector('.typing-doc').getAttribute('data-gramm') === 'false' && document.querySelector('#textEditor').getAttribute('data-gramm') === 'false'));
-  check('format bar + input tool shown, input tool active', await page.locator('#fmtBar').isVisible() && await page.locator('#toolbar [data-tool=type].on').isVisible());
+  check('format bar shown, input tool active (canvas closed by default)', await page.locator('#fmtBar').isVisible() && (await page.evaluate(() => __flexnote.settings.get('tool'))) === 'type' && await page.evaluate(() => document.querySelector('#editor').classList.contains('canvas-closed')));
 
   // ── 서식 ──
   await page.click('.typing-doc');
@@ -150,6 +150,7 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   // ── 필기 주석 (펜) ──
   await page.evaluate(() => __flexnote.viewer.goToPage(0));
   await page.waitForTimeout(300);
+  await page.click('#btnCanvas'); // 캔버스 열기 → 펜
   await page.click('#toolbar [data-tool=pen]');
   await page.waitForTimeout(200);
   check('pen tool: text area no longer takes input', await page.evaluate(() => getComputedStyle(document.querySelector('.typing-host')).pointerEvents) === 'none');
@@ -160,8 +161,8 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.click('#btnUndo');
   check('undo in pen tool undoes the ink', (await page.evaluate(() => __flexnote.state.doc.items(0).length)) === 0);
   await page.click('#btnRedo');
-  // 입력 도구: 실행 취소는 글
-  await page.click('#toolbar [data-tool=type]');
+  // 입력 도구(캔버스 닫기): 실행 취소는 글
+  await page.click('#btnCanvas');
   await page.waitForTimeout(200);
   await ed('ed.commands.focus("end")');
   await page.keyboard.type('지울 글');

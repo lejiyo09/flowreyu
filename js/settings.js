@@ -34,6 +34,7 @@ export const GESTURE_ACTIONS = [
   ['toggleProt', '각도기 켜기/끄기'],
   ['thumbs', '페이지 목록 열기/닫기'],
   ['movePage', '쪽 끌어 옮기기 (누른 채로 끌기)'],
+  ['toggleCanvas', '캔버스 열기/닫기 (보기 모드)'],
   ['fitWidth', '폭 맞춤'],
 ];
 /** 제스처 목록: [키, 이름, 설명, 추가 동작] */

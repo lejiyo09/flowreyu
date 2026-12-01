@@ -22,7 +22,7 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
@@ -81,6 +81,7 @@ const app = {
     return false;
   },
   runAction: (action, sx, sy, source) => runAction(action, sx, sy, source),
+  viewMode: () => !!state.viewMode && !typing && !hwp, // PDF·캔버스 노트의 보기 모드 (캔버스 닫힘)
   showZoom: () => showZoomBadge(),
   onSelection: (sel, dragging, m) => { renderSelection(sel, dragging, m); $('#lyMoveSel').hidden = !sel; },
   editText: (page, item, x, y) => startTextEdit(page, item, x, y),
@@ -464,7 +465,7 @@ function showScreen(name) {
   state.screen = name;
   $('#library').hidden = name !== 'library';
   $('#editor').hidden = name !== 'editor';
-  if (name === 'editor') { applyToolbarPos(); viewer.resize(true); updateGlassInset(); }
+  if (name === 'editor') { applyToolbarPos(); viewer.resize(true); updateGlassInset(); renderCanvasState(); }
   renderTabs();
   if (name !== 'editor') document.documentElement.style.removeProperty('--tb-space');
   updatePageTitle();
@@ -1072,6 +1073,7 @@ function renderHwpBarSoon() { if (!hwpBarRaf) hwpBarRaf = requestAnimationFrame(
 /** 지금 선택·커서의 서식을 버튼에 (굵게 켜짐, 글꼴·크기, 정렬) */
 function renderHwpBar() {
   if (!hwp?.session) return;
+  renderCanvasState();
   const f = hwp.session.formatting();
   for (const k of ['bold', 'italic', 'underline', 'strike']) $(`#hwpBar [data-hb=${k}]`).classList.toggle('on', !!f[k]);
   for (const k of ['left', 'center', 'right', 'justify']) $(`#hwpBar [data-hb=${k}]`).classList.toggle('on', f.align === k);
@@ -1107,6 +1109,7 @@ function hwpInkMode(mode) {
   if (hwp.ink.mode) toast(hwp.ink.mode === 'eraser' ? '필기 지우개: 지울 획을 문지르세요 · 다시 누르면 글쓰기로' : '펜 필기: 손가락은 넘기기 · 다시 누르면 글쓰기로', { ms: 2500 });
   renderHwpBar();
   updateHistoryButtons();
+  renderCanvasState();
 }
 async function hwpAction(a) {
   const s = hwp?.session;
@@ -1452,6 +1455,7 @@ function applyPaper() {
   viewer.setDarkPaper(dark);
   viewer.requestInk(true);
 }
+$('#btnCanvas').addEventListener('click', () => toggleCanvas());
 $('#btnPaper').addEventListener('click', () => {
   settings.set('paperDark', !settings.get('paperDark'));
   toast(settings.get('paperDark') ? '흑백 반전: 검은 종이·흰 글씨 (다른 색은 그대로 · 인쇄·내보내기는 원래대로)' : '흰 종이로 보기', { ms: 2600 });
@@ -2090,6 +2094,7 @@ async function openSurfaceDoc(meta) {
 
 /** 문서 종류에 따라 위쪽 바: 페이지 패널·페이지 표시는 PDF 노트용, 배경 선택은 무한 캔버스·스크롤용 */
 function setSurfaceUi(meta) {
+  state.viewMode = !!meta?.viewMode && meta?.kind !== 'typing' && meta?.kind !== 'hwp';
   $('#editor').classList.toggle('hwp-mode', meta?.kind === 'hwp'); // 한글 문서: 필기 도구·PDF 전용 버튼 숨김
   const typed = meta?.kind === 'typing';
   document.querySelectorAll('[data-tool=type]').forEach((b) => { b.hidden = !typed; });
@@ -4389,9 +4394,55 @@ let toolBeforeEraser = settings.get('tool') === 'eraser' ? 'pen' : settings.get(
 // 직전에 쓰던 도구 ("직전에 쓴 도구로" 제스처용)
 let previousTool = settings.get('tool') === 'pen' ? 'hl' : 'pen';
 
+// ── 캔버스(필기 층) 열기·닫기 ──
+// PDF·캔버스 노트: 닫으면 보기 모드 (펜·마우스로 넘기기·링크만, 필기는 보임). 노트마다 기억 (meta.viewMode)
+// Word(타이핑형): 닫힘 = 입력 도구 (펜은 글자 선택·커서). 열 때마다 닫힌 채로 시작
+// 한글: 닫힘 = 필기 모드 꺼짐 (문서 편집). 열 때마다 닫힌 채로 시작
+let lastInkTool = 'pen';
+function canvasClosed() {
+  if (hwp) return !hwp.ink?.mode;
+  if (typing) return settings.get('tool') === 'type';
+  return !!state.viewMode;
+}
+function renderCanvasState() {
+  const closed = state.screen === 'editor' && canvasClosed();
+  const changed = $('#editor').classList.contains('canvas-closed') !== closed;
+  $('#editor').classList.toggle('canvas-closed', closed);
+  if (changed && state.screen === 'editor') requestAnimationFrame(() => layoutToolbar());
+  $('#editor').classList.toggle('view-mode', closed && !typing && !hwp);
+  const b = $('#btnCanvas');
+  b.classList.toggle('on', !closed);
+  b.title = closed ? '캔버스 열기: 펜으로 필기하기' + (typing || hwp ? '' : ' (지금은 보기 모드)') : '캔버스 닫기: ' + (typing || hwp ? '문서 편집으로 (펜은 글자 선택)' : '보기 모드 (펜으로 넘기기만, 필기 안 됨)');
+  b.querySelector('span').textContent = closed ? '캔버스 열기' : '캔버스 닫기';
+}
+function setViewMode(on, quiet = false) {
+  if (!state.doc || typing || hwp) return;
+  on = !!on;
+  if (!!state.viewMode === on) return;
+  if (on) { commitTextEdit(); tools.cancel?.(); tools.clearSelection(); }
+  state.viewMode = on;
+  state.doc.meta.viewMode = on;
+  store.patchDoc(state.doc.id, { viewMode: on }).catch(() => {});
+  renderCanvasState();
+  if (!quiet) toast(on ? '보기 모드: 펜·마우스로 넘기기만 해요 (필기 안 됨) · 위쪽 "캔버스 열기"로 다시 쓰기' : '캔버스 열림: 필기할 수 있어요', { ms: 2200 });
+}
+function toggleCanvas() {
+  if (state.screen !== 'editor') return;
+  if (hwp) { hwpInkMode(hwp.ink?.mode ? hwp.ink.mode : 'pen'); renderCanvasState(); return; }
+  if (typing) {
+    const closed = settings.get('tool') === 'type';
+    selectTool(closed ? lastInkTool : 'type');
+    toast(closed ? '캔버스 열림: 펜으로 문서 위에 필기 (손가락은 넘기기)' : '캔버스 닫힘: 문서 편집 (펜은 글자 선택·커서)', { ms: 2000 });
+    return;
+  }
+  setViewMode(!state.viewMode);
+}
+
 function selectTool(tool) {
+  if (state.viewMode && !typing && !hwp) setViewMode(false, true); // 보기 모드에서 도구를 고르면 캔버스를 엶
   const prev = settings.get('tool');
   if (prev !== tool) {
+    if (tool !== 'type') lastInkTool = ['pen', 'hl', 'eraser', 'lasso', 'text', 'shape', 'link'].includes(tool) ? tool : lastInkTool;
     if (tool === 'eraser') toolBeforeEraser = prev;
     previousTool = prev;
     commitTextEdit();
@@ -4403,6 +4454,7 @@ function selectTool(tool) {
 
 function renderToolbar() {
   const tool = settings.get('tool');
+  renderCanvasState();
   $('#viewport').classList.toggle('tool-type', tool === 'type');
   if (tool !== 'type' && typing?.ed.editor.isFocused) typing.ed.editor.commands.blur(); // 펜으로 바꾸면 키보드 내림
   if (typing) updateHistoryButtons();
@@ -4727,6 +4779,7 @@ function runAction(action, sx, sy, source) {
     case 'toggleRuler': $('#btnRuler').click(); break;
     case 'toggleProt': $('#btnProt').click(); break;
     case 'thumbs': $('#btnThumbs').click(); break;
+    case 'toggleCanvas': toggleCanvas(); break;
     case 'movePage': if (!startPageDrag(sx, sy, source)) brief('여기서는 쪽을 옮길 수 없습니다'); break;
     case 'fitWidth': viewer.fitWidth(); showZoomBadge(); break;
     default: break;

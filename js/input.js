@@ -104,6 +104,8 @@ export class InputRouter {
     if (e.pointerType !== 'touch') e.preventDefault();
     this.consumed.delete(e.pointerId);
 
+    // 0) 보기 모드(캔버스 닫힘): 펜·마우스는 쓰지 않고 화면 이동·탭(링크)만. 보조 버튼은 아래에서 그대로 (메뉴)
+    if (this.app.viewMode?.() && e.pointerType !== 'touch' && !isSecondary(e) && !isEraserTip(e)) { this.mouse.onDown(e, true); return; }
     // 1) 보조 버튼 (pen/mouse/touch 무엇으로 오든)
     if (isSecondary(e) && e.pointerType !== 'touch') {
       const act = gestureAction('penButton');
@@ -123,6 +125,7 @@ export class InputRouter {
     this.notePen(e);
     if (e.pointerType === 'touch') this.touch.track(e);
     if (this.consumed.has(e.pointerId)) return;
+    if (this.mouse.pan && this.mouse.pan.id === e.pointerId) { this.mouse.onMove(e); return; } // 보기 모드에서 펜으로 끌기
     if (this.pen.owns(e.pointerId)) {
       // 펜이 호버(버튼 0, 압력 0)로 움직인다 = 이미 화면에서 떨어짐. pointerup 이 누락된 경우 복구
       if (e.pointerType === 'pen' && e.buttons === 0) { this.trace('pen hover while active → 획 종료(pointerup 누락 복구)'); this.pen.onUp(e); return; }
@@ -161,6 +164,7 @@ export class InputRouter {
       if (e.pointerType === 'touch') this.touch.onUp(e, true); // 손가락 필기 모드
       return;
     }
+    if (this.mouse.pan && this.mouse.pan.id === e.pointerId) { if (e.pointerType === 'pen') this.lastPenUp = now(); this.mouse.onUp(e); return; }
     if (e.pointerType === 'pen') { this.lastPenUp = now(); this.pen.hoverButtons.delete(e.pointerId); return; }
     if (e.pointerType === 'touch') this.touch.onUp(e, cancelled);
     else this.mouse.onUp(e);
@@ -517,7 +521,7 @@ class TouchInput {
     if (r.app.noteDragStart?.(s.x, s.y)) { t.noteDrag = true; this.gesture.rejectedAny = true; this.rebase(); return; }
 
     // 손가락 필기 모드
-    if (settings.get('fingerDraw')) {
+    if (settings.get('fingerDraw') && !r.app.viewMode?.()) {
       const act = this.active();
       if (act.length === 1 && !r.isPenActive()) {
         this.fingerInk = e.pointerId;
@@ -706,8 +710,14 @@ class MouseInput {
     this.pan = null;
   }
 
-  onDown(e) {
+  onDown(e, view = false) {
     const r = this.r;
+    if (view) { // 보기 모드: 끌면 이동, 끌지 않고 떼면 탭
+      const s = r.screen(e);
+      this.pan = { id: e.pointerId, x: s.x, y: s.y, cam: { ...r.viewer.cam }, t0: performance.now(), moved: false, left: true };
+      try { r.el.setPointerCapture(e.pointerId); } catch { /* */ }
+      return;
+    }
     if (e.button === 0) {
       const s = r.screen(e);
       if (r.app.guides?.grab(e.pointerId, s.x, s.y)) { this.guide = e.pointerId; try { r.el.setPointerCapture(e.pointerId); } catch { /* */ } return; }
