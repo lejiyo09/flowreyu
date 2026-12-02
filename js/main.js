@@ -463,6 +463,7 @@ $('#docTitle').addEventListener('click', () => { if (state.doc) renameDoc(state.
 
 function showScreen(name) {
   state.screen = name;
+  if (name === 'library') setTimeout(maybeAutoUpdate, 300); // 노트를 닫고 목록으로 오면 기다리던 새 버전 적용
   $('#library').hidden = name !== 'library';
   $('#editor').hidden = name !== 'editor';
   if (name === 'editor') { applyToolbarPos(); viewer.resize(true); updateGlassInset(); renderCanvasState(); }
@@ -5527,6 +5528,15 @@ async function boot() {
 // ───────────────────────────── 오프라인 (서비스 워커) ─────────────────────────────
 // 첫 접속 때 앱 파일 전체를 캐시해 두면 이후에는 와이파이 없이도 켜진다.
 // 새 버전이 받아지면 바로 바꾸지 않고 "업데이트" 버튼을 보여 준다 (작업 중 코드가 섞이지 않도록).
+let swApplyUpdate = null; // 새 버전이 기다리는 중이면: () => 교체·새로고침
+let userActed = false; // 켠 뒤 사용자가 화면을 만지거나 키를 눌렀는지 (안 만졌으면 바로 바꿔도 잃을 것이 없음)
+addEventListener('pointerdown', () => { userActed = true; }, { capture: true, once: true });
+addEventListener('keydown', () => { userActed = true; }, { capture: true, once: true });
+/** 기다리는 새 버전을 지금 바꿔도 되면 바로 적용 (노트 목록 화면이거나, 켠 뒤 아직 아무것도 안 했을 때) */
+function maybeAutoUpdate() {
+  if (!swApplyUpdate) return;
+  if (state.screen === 'library' || !userActed) swApplyUpdate();
+}
 function setupServiceWorker() {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
   if (new URLSearchParams(location.search).has('nosw')) return;
@@ -5536,13 +5546,18 @@ function setupServiceWorker() {
   });
   const offerUpdate = (worker) => {
     const bar = $('#updateBar');
-    bar.hidden = false;
-    bar.querySelector('button').onclick = async () => {
+    const apply = async () => {
+      if (userAskedUpdate) return;
       bar.hidden = true;
       await state.doc?.flush();
       userAskedUpdate = true;
       worker.postMessage('SKIP_WAITING');
     };
+    swApplyUpdate = apply;
+    bar.querySelector('button').onclick = apply;
+    // 작업이 끊기지 않을 때는 알아서 바꿈 (업데이트 단추를 못 보고 넘어가 옛 코드를 계속 쓰는 일이 없게)
+    if (state.screen === 'library' || !userActed) { apply(); return; }
+    bar.hidden = false; // 노트를 쓰는 중: 단추로 알리고, 목록으로 나가면 그때 자동으로
   };
   navigator.serviceWorker.register('sw.js').then((reg) => {
     if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
@@ -5554,8 +5569,9 @@ function setupServiceWorker() {
         else toast('오프라인에서도 쓸 수 있도록 준비했습니다 (와이파이 없이 실행 가능)', { ms: 4000 });
       });
     });
-    // 앱으로 돌아올 때마다 새 버전 확인 (온라인일 때만 의미 있음)
+    // 앱으로 돌아올 때마다, 그리고 켜 둔 동안 30분마다 새 버전 확인 (온라인일 때만 의미 있음)
     document.addEventListener('visibilitychange', () => { if (!document.hidden && navigator.onLine) reg.update().catch(() => {}); });
+    setInterval(() => { if (navigator.onLine) reg.update().catch(() => {}); }, 30 * 60 * 1000);
   }).catch((e) => console.warn('서비스 워커 등록 실패', e));
 }
 
