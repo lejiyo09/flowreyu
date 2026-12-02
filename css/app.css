@@ -829,13 +829,14 @@ input[type=range] { accent-color: var(--accent); }
 }
 
 /* 캔버스(필기 층) 열기·닫기 단추 · 보기 모드 */
-.canvas-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
-.canvas-btn svg { width: 20px; height: 20px; }
-.canvas-btn.on { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.canvas-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-radius: 10px; border: 0; background: none; color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.canvas-btn svg { width: 22px; height: 22px; }
+.canvas-btn:hover { background: var(--surface-2); }
+.canvas-btn.on { color: var(--accent); background: var(--accent-soft); }
 @media (max-width: 900px) { .canvas-btn span { display: none; } .canvas-btn { padding: 0 8px; } }
 /* 캔버스가 닫히면 도구 모음은 실행 취소·다시 실행만 (Word·PDF 보기 모드) */
 #editor.canvas-closed #toolbar > :not(#btnUndo):not(#btnRedo):not(.tb-grip) { display: none !important; }
-#editor.view-mode #layerChip { display: none; }
+#editor.canvas-closed #layerChip { display: none !important; } /* 캔버스를 닫으면 레이어 표시도 숨김 (PDF 보기 모드·Word·한글) */
 #editor.view-mode #viewport { cursor: grab; }
 #editor.view-mode #viewport.over-link { cursor: pointer; }
 /* 보기 모드: 도구 모음을 아예 없앰 */

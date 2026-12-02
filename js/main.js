@@ -4501,6 +4501,7 @@ function renderCanvasState() {
   b.classList.toggle('on', !closed);
   b.title = closed ? '캔버스 열기: 펜으로 필기하기' + (typing || hwp ? '' : ' (지금은 보기 모드)') : '캔버스 닫기: ' + (typing || hwp ? '문서 편집으로 (펜은 글자 선택)' : '보기 모드 (펜으로 넘기기만, 필기 안 됨)');
   b.querySelector('span').textContent = closed ? '캔버스 열기' : '캔버스 닫기';
+  b.querySelector('use').setAttribute('href', closed ? '#i-canvas-off' : '#i-canvas');
 }
 function setViewMode(on, quiet = false) {
   if (!state.doc || typing || hwp) return;

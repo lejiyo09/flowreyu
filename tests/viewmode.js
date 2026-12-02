@@ -56,9 +56,11 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.keyboard.type('닫힌캔버스타자');
   await page.waitForTimeout(200);
   check('Word with the canvas closed still takes typing', await E(() => document.querySelector('.typing-doc').textContent.includes('닫힌캔버스타자')));
+  check('Word with the canvas closed: no layer chip, canvas icon shows closed', await page.locator('#layerChip').isHidden() && (await page.getAttribute('#btnCanvas use', 'href')) === '#i-canvas-off');
   await page.click('#btnCanvas');
   await page.waitForTimeout(200);
   check('opening the canvas on Word gives the pen tools', !(await closed()) && await E(() => __flexnote.settings.get('tool')) !== 'type' && await page.locator('#toolbar [data-tool=pen]').isVisible());
+  check('canvas open: layer chip back, icon highlighted', await page.locator('#layerChip').isVisible() && await page.locator('#btnCanvas.on').count() === 1 && (await page.getAttribute('#btnCanvas use', 'href')) === '#i-canvas');
   await page.click('#btnCanvas');
   await page.waitForTimeout(200);
   check('closing it again goes back to typing', await closed() && await E(() => __flexnote.settings.get('tool')) === 'type');
