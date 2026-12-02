@@ -26,7 +26,7 @@ const hexs = (s) => [...s].map((c) => c.codePointAt(0).toString(16)).join(' ');
   let t = await text();
   check('keyboard: 나랏말ᄊᆞ미', t === '나랏말ᄊᆞ미', hexs(t));
   // 띄어쓰기 + 방점: 서ᄫᅮᆯ〮 (ㅂ+ㅇ = 순경음 ㅸ)
-  await keys(['Space', 'KeyT', 'KeyJ', 'KeyQ', 'KeyD', 'KeyN', 'KeyF', 'Backquote']);
+  await keys(['Space', 'KeyT', 'KeyJ', 'KeyQ', 'KeyD', 'KeyN', 'KeyF', 'Backslash']);
   t = await text();
   check('keyboard: 순경음 ㅸ + 방점 (서ᄫᅮᆯ〮)', t.endsWith(' 서ᄫᅮᆯ〮'), hexs(t));
   // 첫소리 겹자음 ㅺ + 옛이응 받침: ᄭᅮᇰ → t r n Shift+D
@@ -49,6 +49,15 @@ const hexs = (s) => [...s].map((c) => c.codePointAt(0).toString(16)).join(' ');
   await keys(['Space', 'KeyG', 'Shift+KeyK', 'KeyL', 'Shift+KeyS', 'KeyU', 'Space', 'Shift+KeyF', 'KeyU']);
   t = await text();
   check('쌍이응 ㆀ·쌍히읗 ㆅ (ᄒᆡᅇᅧ ᅘᅧ)', t.endsWith(' \u1112\u11a1\u1147\u1167 \u1158\u1167'), hexs(t.slice(-8)));
+  // 방점: 옛 글자 없는 음절 뒤에 Shift+₩ (상성) → 앞 음절도 같은 글꼴 (점이 따로 떨어지지 않게)
+  await page.click('#fbOld'); await page.keyboard.press('Enter'); await E(() => document.querySelector('.typing-doc').editor.chain().unsetFontFamily().run()); await page.keyboard.type('말'); await page.click('#fbOld'); // 옛한글 글꼴 없는 새 문단의 '말'
+  await page.keyboard.press('Shift+Backslash');
+  const tm = await E(() => { let r = null; document.querySelector('.typing-doc').editor.state.doc.descendants((n) => { if (n.isText && n.text.includes('말\u302f')) r = n.marks.find((m) => m.type.name === 'textStyle')?.attrs.fontFamily || null; }); return r; });
+  check('Shift+₩ = 방점 둘, and the syllable before it gets the same font', !!tm && /함초롬/.test(tm), String(tm));
+  // ` = 음절 끊기: ㄴ 끊고 ㄱ ㅏ → ㄴ가 (받침으로 안 붙음)
+  await keys(['Space', 'KeyK', 'Backquote', 'KeyR', 'KeyK']);
+  t = await text();
+  check('` cuts the syllable', t.endsWith(' ㅏ가'), hexs(t.slice(-3)));
   // 옛한글 글꼴이 붙음
   const font = await E(() => { let f = null; document.querySelector('.typing-doc').editor.state.doc.descendants((n) => { if (n.isText && /[ᄀ-ᇿ]/.test(n.text)) f = n.marks.find((m) => m.type.name === 'textStyle')?.attrs.fontFamily || f; }); return f; });
   check('old-Hangul text gets a font that can compose it', /Noto Sans CJK|함초롬/.test(font || ''), font);

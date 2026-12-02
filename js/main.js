@@ -1625,7 +1625,7 @@ async function setOldHangul(on) {
   if (oh.on) {
     if (settings.get('tool') !== 'type') selectTool('type');
     typing.ed.editor.commands.focus(undefined, { scrollIntoView: false });
-    toast('옛한글 입력: 한/영 키로 영문 상태에서 2벌식대로 · ⇧K ㆍ  ⇧A ㅿ  ⇧D ㆁ  ⇧G ㆆ  ⇧S ㆀ  ⇧F ㆅ · ` 방점 · \\ 음절 끊기 (단추에 마우스를 올리면 다시 보임)', { ms: 5000 });
+    toast('옛한글 입력: 한/영 키로 영문 상태에서 2벌식대로 · ⇧K ㆍ  ⇧A ㅿ  ⇧D ㆁ  ⇧G ㆆ  ⇧S ㆀ  ⇧F ㆅ · ₩ 방점 하나 ⇧₩ 방점 둘 · ` 음절 끊기 (단추에 마우스를 올리면 다시 보임)', { ms: 5000 });
   }
 }
 /** 확정 글 + 조합 중 글을 문서에 (조합 중인 부분은 갈아 끼움) */
@@ -1640,7 +1640,16 @@ function ohWrite(commitText) {
   if (/[ᄀ-ᇿ〮〯]/.test(txt)) { // 첫가끝 글자에는 옛한글을 모아 쓰는 글꼴
     const mt = st.schema.marks.textStyle;
     const cur = (st.storedMarks || st.doc.resolve(from).marks()).find((m) => m.type === mt);
-    if (mt) tr = tr.addMark(from, from + txt.length, mt.create({ ...(cur?.attrs || {}), fontFamily: oh.mod.OLD_HANGUL_FONT }));
+    // 방점은 앞 음절과 같은 글꼴이어야 그 음절에 붙음 (글꼴이 다르면 ◌〮 처럼 따로 떨어짐): 앞 음절까지 넓혀서
+    let start = from;
+    if (/^[〮〯]/.test(txt)) {
+      const $p = st.doc.resolve(from), before = $p.parent.textBetween(0, $p.parentOffset, undefined, '￼');
+      let k = before.length;
+      while (k > 0 && /[ᅠ-ᇿ]/.test(before[k - 1])) k--; // 가운뎃·끝소리
+      if (k > 0 && /[ᄀ-ᅟ가-힣]/.test(before[k - 1])) k--; // 첫소리 또는 완성형 음절
+      start = from - (before.length - k);
+    }
+    if (mt) tr = tr.addMark(start, from + txt.length, mt.create({ ...(cur?.attrs || {}), fontFamily: oh.mod.OLD_HANGUL_FONT }));
   }
   ed.view.dispatch(tr.scrollIntoView());
   if (comp) { oh.from = from + commitText.length; oh.len = comp.length; } else { oh.from = null; oh.len = 0; }

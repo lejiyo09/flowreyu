@@ -2,8 +2,8 @@
 // - 자음을 이어 치면 첫소리 겹자음(ㅄ ㅺ ㅼ ㅽ ㅴ ㅵ …)·순경음(ㅸ ㅱ ㆄ ㅹ)·겹받침이 된다
 // - 옛 글자: Shift+K ㆍ(아래아) · Shift+A ㅿ(반치음) · Shift+D ㆁ(옛이응) · Shift+G ㆆ(여린히읗) · Shift+S ㆀ(쌍이응) · Shift+F ㆅ(쌍히읗)
 //   (ㆀ·ㆅ 는 낱말 맨 앞이면 ㅇㅇ·ㅎㅎ 를 이어 쳐도 됨. 낱말 가운데는 앞 받침과 나뉘므로 전용 키로)
-// - 방점: ` 거성(점 하나 〮) · Shift+` 상성(점 둘 〯) — 음절 뒤에 붙는다
-// - \ : 음절 끊기 (받침으로 붙지 않게)
+// - 방점: ₩(한국어 자판의 \ 자리) 거성(점 하나 〮) · Shift+₩ 상성(점 둘 〯) — 음절 뒤에 붙고 화면에는 음절 왼쪽에 찍힌다
+// - ` : 음절 끊기 (받침으로 붙지 않게)
 // 현대 글자만으로 된 음절은 완성형(가~힣)으로 내보낸다 (검색·글꼴 호환)
 // 화면에 제대로 모아 쓰려면 옛한글 조합을 지원하는 글꼴이 필요하다 (OLD_HANGUL_FONT)
 
@@ -18,7 +18,8 @@ const KEYS = {
   KeyH: ['ㅗ', 'ㅗ'], KeyJ: ['ㅓ', 'ㅓ'], KeyK: ['ㅏ', 'ㆍ'], KeyL: ['ㅣ', 'ㅣ'],
   KeyZ: ['ㅋ', 'ㅋ'], KeyX: ['ㅌ', 'ㅌ'], KeyC: ['ㅊ', 'ㅊ'], KeyV: ['ㅍ', 'ㅍ'], KeyB: ['ㅠ', 'ㅠ'], KeyN: ['ㅜ', 'ㅜ'], KeyM: ['ㅡ', 'ㅡ'],
 };
-export const TONE = { Backquote: ['〮', '〯'] }; // 방점: 거성 · 상성
+// 방점: 거성 · 상성. ₩ 키 (한국어·영어 자판의 Backslash 자리, 일부 자판의 IntlYen)
+export const TONE = { Backslash: ['\u302E', '\u302F'], IntlYen: ['\u302E', '\u302F'] };
 
 const CONS = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎㅿㆁㆆㆀㆅ';
 const VOW = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅛㅜㅠㅡㅣㆍ';
@@ -146,6 +147,6 @@ export class Composer {
 export function keyToInput(code, shift) {
   if (KEYS[code]) return { jamo: KEYS[code][shift ? 1 : 0] };
   if (TONE[code]) return { tone: TONE[code][shift ? 1 : 0] };
-  if (code === 'Backslash') return { cut: true };
+  if (code === 'Backquote') return { cut: true };
   return null;
 }
