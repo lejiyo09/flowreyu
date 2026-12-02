@@ -72,6 +72,31 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.waitForTimeout(1200);
   if (await E(() => !!document.querySelector('.typing-doc'))) check('Word reopens closed even if left open', await closed());
 
+  // Word 를 두 개 열고 탭을 오가도: 도구가 이미 '입력'이면 닫힌 채 (도구 모음이 보이는데 닫힌 것으로 아는 일 없음) · 한 번 누르면 바로 열리고/닫힘 · 줄 수 그대로
+  {
+    if (await page.locator('#btnBack').isVisible()) { await page.click('#btnBack'); await page.waitForSelector('#library:not([hidden])'); }
+    await page.setViewportSize({ width: 642, height: 757 });
+    for (let k = 0; k < 2; k++) {
+      await page.click('#btnNewNote'); await page.click('#nnType button[value=typing]'); await page.click('#newNoteDlg button[value=ok]');
+      await page.waitForSelector('.typing-doc'); await page.waitForTimeout(600);
+      if (!k) { await page.click('#btnBack'); await page.waitForSelector('#library:not([hidden])'); }
+    }
+    const shown = () => E(() => getComputedStyle(document.querySelector('#toolbar')).display !== 'none');
+    check('second Word note opens closed (no toolbar)', await closed() && !(await shown()));
+    const tabs = await page.locator('#tabBar .tab').count();
+    await page.click(`#tabBar .tab:nth-child(${tabs - 1})`); await page.waitForTimeout(1200);
+    check('switching Word tabs stays closed', await closed() && !(await shown()));
+    const lines = [];
+    for (let k = 0; k < 4; k++) {
+      await page.click('#btnCanvas'); await page.waitForTimeout(300);
+      const open = !(await closed()) && await shown();
+      if (open) lines.push(await E(() => document.querySelector('#toolbar').style.getPropertyValue('--lines') + '/' + Math.round(document.querySelector('#toolbar').getBoundingClientRect().height)));
+      check(`one click toggles (${k + 1})`, open === (k % 2 === 0));
+    }
+    check('toolbar has the same rows every time it opens', lines.length === 2 && lines[0] === lines[1], JSON.stringify(lines));
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
+
   // ── 한글 ──
   if (fs.existsSync(h.S + '/test.hwp')) {
     if (await page.locator('#btnBack').isVisible()) { await page.click('#btnBack'); await page.waitForSelector('#library:not([hidden])'); }

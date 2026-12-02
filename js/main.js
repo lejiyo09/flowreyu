@@ -873,6 +873,7 @@ async function openTypingDoc(meta) {
     onMathEdit: (node, pos, kind) => editMath(node, pos, kind),
   });
   if (settings.get('tool') !== 'type') selectTool('type');
+  else renderToolbar(); // 이미 입력 도구였어도 캔버스 닫힘 상태·도구 모음을 이 문서에 맞게 (안 하면 도구 모음이 보이는데 닫힌 것으로 알고 있음)
   $('#fmtBar').hidden = false;
   thumbs.clear();
   placeAddPageButton();
@@ -2193,6 +2194,7 @@ function setSurfaceUi(meta) {
   $('#btnAddPageTop').hidden = surf; // 무한 캔버스·스크롤은 페이지가 없음
   $('#surfBg').hidden = !KIND_LABEL[meta?.kind];
   if (KIND_LABEL[meta?.kind]) $('#surfBg').value = meta.bg || 'blank';
+  renderCanvasState();
 }
 
 $('#surfBg').addEventListener('change', (e) => {
@@ -4516,6 +4518,7 @@ function setViewMode(on, quiet = false) {
 }
 function toggleCanvas() {
   if (state.screen !== 'editor') return;
+  renderCanvasState(); // 화면 표시와 실제 상태를 먼저 맞춤 (눌렀는데 반대로 동작하지 않게)
   if (hwp) { hwpInkMode(hwp.ink?.mode ? hwp.ink.mode : 'pen'); renderCanvasState(); return; }
   if (typing) {
     const closed = settings.get('tool') === 'type';
@@ -4654,19 +4657,25 @@ function applyToolbarPos() {
  */
 function layoutToolbar() {
   const tbEl = $('#toolbar'), ed = $('#editor');
-  if (ed.hidden) return;
+  if (ed.hidden || getComputedStyle(tbEl).display === 'none') return; // 숨겨져 있을 때(캔버스 닫힘)는 재지 않음 — 0 으로 재서 모양이 흐트러짐
   tbEl.classList.remove('wrap');
   tbEl.style.removeProperty('--lines');
+  tbEl.style.removeProperty('--cols');
   const vertical = tbEl.classList.contains('vertical');
   const topH = $('#editor > .topbar').offsetHeight;
   const avail = vertical ? ed.clientHeight - topH - 24 : ed.clientWidth - (tbEl.classList.contains('dock-bottom') || tbEl.classList.contains('dock-top') ? 8 : 16);
   const need = vertical ? tbEl.scrollHeight : tbEl.scrollWidth;
   if (need <= avail + 1) return;
-  const lines = Math.max(2, Math.min(4, Math.ceil(need / Math.max(avail, 1))));
+  // 보이는 칸만 (숨긴 단추를 세면 줄 수가 그때그때 달라짐), 가장 큰 칸 크기로 한 줄에 들어갈 칸 수를 정함
+  const cells = [...tbEl.querySelectorAll(':scope > :not(.sep):not(.tools):not(.quick-colors), .tools > *, .quick-colors > *')]
+    .filter((el) => !el.hidden && getComputedStyle(el).display !== 'none');
+  const size = Math.max(1, ...cells.map((el) => (vertical ? el.offsetHeight : el.offsetWidth)));
+  const pad = 20, gap = 2;
+  const perLine = Math.max(1, Math.floor((avail - pad + gap) / (size + gap)));
+  const lines = Math.max(2, Math.ceil(cells.length / perLine));
+  const per = Math.ceil(cells.length / lines); // 줄마다 고르게
   tbEl.style.setProperty('--lines', String(lines));
-  // 가로 모음은 왼쪽→오른쪽으로 채우고 줄을 바꾼다: 한 줄에 들어갈 칸 수
-  const cells = [...tbEl.querySelectorAll(':scope > :not(.sep):not(.tools):not(.quick-colors), .tools > *, .quick-colors > *')].length;
-  tbEl.style.setProperty('--cols', String(Math.ceil(cells / lines)));
+  tbEl.style.setProperty('--cols', String(per));
   tbEl.classList.add('wrap');
 }
 
