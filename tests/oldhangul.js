@@ -1,4 +1,4 @@
-// 옛한글(중세국어) 입력: 2벌식 키(영문 상태)·화면 자판 → 첫가끝 조합, 순경음·겹자음·방점, 지우기, DOCX 저장
+// 옛한글(중세국어) 입력: 2벌식 키(영문 상태) → 첫가끝 조합, 순경음·겹자음·아래아·방점, 지우기, DOCX 저장 (화면 자판 없음)
 const h = require('./harness');
 const fs = require('fs');
 const results = [];
@@ -17,7 +17,7 @@ const hexs = (s) => [...s].map((c) => c.codePointAt(0).toString(16)).join(' ');
   await page.click('.typing-doc');
   await page.click('#fbOld');
   await page.waitForTimeout(300);
-  check('old-Hangul mode: button on, on-screen keypad shown', await page.locator('#fbOld.on').count() === 1 && await page.locator('#ohPad').isVisible());
+  check('old-Hangul mode: button on, no on-screen keypad', await page.locator('#fbOld.on').count() === 1 && await page.locator('#ohPad').count() === 0);
   const text = () => E(() => document.querySelector('.typing-doc').editor.state.doc.textContent);
   // 키보드(2벌식 자리): 나랏말ᄊᆞ미 → s k f k t a k f T(ㅆ) Shift+K(ㆍ) a l
   const keys = async (seq) => { for (const k of seq) await page.keyboard.press(k); };
@@ -41,15 +41,10 @@ const hexs = (s) => [...s].map((c) => c.codePointAt(0).toString(16)).join(' ');
   await keys(['Space', 'KeyG', 'KeyK', 'KeyS', 'KeyR', 'KeyM', 'KeyF']);
   t = await text();
   check('modern syllables stay precomposed (한글)', t.endsWith(' 한글'), hexs(t));
-  // 화면 자판: ㅎ ㆍ (아래아) → ᄒᆞ
-  await page.keyboard.press('Space');
-  await page.click('#ohRows [data-j="ㅎ"]');
-  await page.click('#ohRows [data-j="ㆍ"]');
-  await page.click('#ohRows [data-j="ㄴ"]');
-  await page.click('#ohRows [data-j="ㅏ"]');
+  // 아래아: ㅎ Shift+K ㄴ ㅏ → ᄒᆞ나
+  await keys(['Space', 'KeyG', 'Shift+KeyK', 'KeyS', 'KeyK']);
   t = await text();
-  check('on-screen keypad composes too (ᄒᆞ나)', t.endsWith(' ᄒᆞ나'), hexs(t));
-  check('keypad keeps the editor focused', await E(() => document.querySelector('.typing-doc').editor.isFocused));
+  check('아래아 (ᄒᆞ나)', t.endsWith(' \u1112\u119e나'), hexs(t));
   // 옛한글 글꼴이 붙음
   const font = await E(() => { let f = null; document.querySelector('.typing-doc').editor.state.doc.descendants((n) => { if (n.isText && /[ᄀ-ᇿ]/.test(n.text)) f = n.marks.find((m) => m.type.name === 'textStyle')?.attrs.fontFamily || f; }); return f; });
   check('old-Hangul text gets a font that can compose it', /Noto Sans CJK|함초롬/.test(font || ''), font);
@@ -58,14 +53,14 @@ const hexs = (s) => [...s].map((c) => c.codePointAt(0).toString(16)).join(' ');
   check('composed old syllable takes one syllable width (font shaping)', Math.abs(w.a - w.b) < 2, JSON.stringify(w));
   await page.locator('.typing-page').first().screenshot({ path: h.S + '/oldhangul.png' });
   // 다른 곳을 누르면 조합 끝: 다음 자모가 앞 음절에 붙지 않음
-  await page.click('#ohRows [data-j="ㄱ"]');
+  await keys(['KeyR']);
   await E(() => { const ed = document.querySelector('.typing-doc').editor; ed.commands.setTextSelection(1); });
-  await page.click('#ohRows [data-j="ㅏ"]');
+  await keys(['KeyK']);
   t = await text();
   check('moving the caret ends composition', t.startsWith('ㅏ나랏'), hexs(t.slice(0, 4)));
   // 끄기
-  await page.click('#ohClose');
-  check('turning it off hides the keypad', await page.locator('#ohPad').isHidden());
+  await page.click('#fbOld');
+  check('button toggles it off', await page.locator('#fbOld.on').count() === 0);
   await page.keyboard.type('a');
   t = await text();
   check('normal typing back (a)', t.startsWith('ㅏa') || t.includes('a'), hexs(t.slice(0, 4)));
