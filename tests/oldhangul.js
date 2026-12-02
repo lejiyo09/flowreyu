@@ -45,6 +45,10 @@ const hexs = (s) => [...s].map((c) => c.codePointAt(0).toString(16)).join(' ');
   await keys(['Space', 'KeyG', 'Shift+KeyK', 'KeyS', 'KeyK']);
   t = await text();
   check('아래아 (ᄒᆞ나)', t.endsWith(' \u1112\u119e나'), hexs(t));
+  // 쌍이응 ㆀ (Shift+S): 낱말 가운데서도 ᄒᆡᅇᅧ · 쌍히읗 ㆅ (Shift+F)
+  await keys(['Space', 'KeyG', 'Shift+KeyK', 'KeyL', 'Shift+KeyS', 'KeyU', 'Space', 'Shift+KeyF', 'KeyU']);
+  t = await text();
+  check('쌍이응 ㆀ·쌍히읗 ㆅ (ᄒᆡᅇᅧ ᅘᅧ)', t.endsWith(' \u1112\u11a1\u1147\u1167 \u1158\u1167'), hexs(t.slice(-8)));
   // 옛한글 글꼴이 붙음
   const font = await E(() => { let f = null; document.querySelector('.typing-doc').editor.state.doc.descendants((n) => { if (n.isText && /[ᄀ-ᇿ]/.test(n.text)) f = n.marks.find((m) => m.type.name === 'textStyle')?.attrs.fontFamily || f; }); return f; });
   check('old-Hangul text gets a font that can compose it', /Noto Sans CJK|함초롬/.test(font || ''), font);

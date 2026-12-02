@@ -1625,7 +1625,7 @@ async function setOldHangul(on) {
   if (oh.on) {
     if (settings.get('tool') !== 'type') selectTool('type');
     typing.ed.editor.commands.focus(undefined, { scrollIntoView: false });
-    toast('옛한글 입력: 한/영 키로 영문 상태에서 2벌식대로 · ⇧K ㆍ  ⇧A ㅿ  ⇧D ㆁ  ⇧G ㆆ · ` 방점 · \\ 음절 끊기 (단추에 마우스를 올리면 다시 보임)', { ms: 5000 });
+    toast('옛한글 입력: 한/영 키로 영문 상태에서 2벌식대로 · ⇧K ㆍ  ⇧A ㅿ  ⇧D ㆁ  ⇧G ㆆ  ⇧S ㆀ  ⇧F ㆅ · ` 방점 · \\ 음절 끊기 (단추에 마우스를 올리면 다시 보임)', { ms: 5000 });
   }
 }
 /** 확정 글 + 조합 중 글을 문서에 (조합 중인 부분은 갈아 끼움) */
