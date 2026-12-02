@@ -842,3 +842,20 @@ input[type=range] { accent-color: var(--accent); }
 #editor.view-mode #toolbar, #editor.canvas-closed #toolbar { display: none !important; } /* 캔버스를 닫으면 (PDF 보기 모드·Word) 도구 모음을 아예 없앰 */
 #toolbar { touch-action: none; }
 #toolbar.float:not(.dragging) { transition: none; }
+
+/* 옛한글 입력 화면 자판 */
+.oh-pad { position: fixed; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; width: min(720px, calc(100vw - 16px)); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 8px 10px 10px; }
+.oh-pad[hidden] { display: none; }
+.oh-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.oh-head b { flex: none; font-size: 13px; color: var(--accent); }
+.oh-hint { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+.oh-hint kbd { font: inherit; font-weight: 700; padding: 0 3px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-2); }
+.oh-rows { display: flex; flex-direction: column; gap: 5px; }
+.oh-row { display: flex; gap: 5px; justify-content: center; }
+.oh-k { flex: 1 1 0; max-width: 58px; height: 40px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); color: inherit; font-size: 18px; font-family: 'Noto Sans CJK KR', 'Noto Sans CJK SC', 'Malgun Gothic', sans-serif; touch-action: manipulation; }
+.oh-k:active { background: var(--accent-soft); }
+.oh-k.old { color: var(--accent); font-weight: 700; }
+.oh-k.wide { max-width: 90px; font-size: 13px; }
+.oh-k.space { max-width: 220px; flex-grow: 3; font-size: 13px; }
+#fbOld.on { background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 600px) { .oh-hint { display: none; } .oh-k { height: 38px; font-size: 16px; } }

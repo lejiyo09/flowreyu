@@ -2,6 +2,7 @@
 const MM = 72 / 25.4;
 export const PAPER = { A4: [210, 297], A5: [148, 210], B5: [176, 250], Letter: [215.9, 279.4] };
 export const MARGINS = { normal: { t: 20, b: 15, l: 30, r: 30 }, narrow: { t: 12.7, b: 12.7, l: 12.7, r: 12.7 }, wide: { t: 25.4, b: 25.4, l: 31.7, r: 31.7 } };
+import { OLD_HANGUL_FONT } from './oldhangul.js';
 export const FONTS = [
   ['Malgun Gothic, 맑은 고딕, Apple SD Gothic Neo, sans-serif', '맑은 고딕'],
   ['NanumGothic, 나눔고딕, sans-serif', '나눔고딕'],
@@ -11,6 +12,7 @@ export const FONTS = [
   ['Arial, Helvetica, sans-serif', 'Arial'],
   ['Times New Roman, Times, serif', 'Times New Roman'],
   ['Consolas, Menlo, monospace', '고정폭'],
+  [OLD_HANGUL_FONT, '옛한글 (함초롬·본고딕)'],
 ];
 export const DEFAULT_PAGE = { size: 'A4', orient: 'portrait', margin: { ...MARGINS.normal }, header: '', footer: '', pageNum: 'center', font: FONTS[0][0], fontSize: 10.5, lineHeight: 1.6 };
 export const GAP = 14; // 쪽 사이 (viewer 의 PAGE_GAP 과 같게)

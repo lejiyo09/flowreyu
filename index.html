@@ -154,6 +154,7 @@
     <button data-fb="table" class="txt" title="표 넣기">표</button>
     <button data-fb="image" class="txt" title="그림 넣기">그림</button>
     <button data-fb="math" class="txt" title="수식 넣기 (LaTeX)">수식</button>
+    <button id="fbOld" class="txt" data-ui title="옛한글(중세국어) 입력: 2벌식으로 치면 첫가끝으로 모아 씀 · 화면 자판도 있음">옛한글</button>
     <button data-fb="link" class="txt" title="하이퍼링크">링크</button>
     <button data-fb="pagebreak" class="txt" title="쪽 나누기 (Ctrl+Enter)">쪽 나눔</button>
     <button data-fb="setup" class="txt" title="쪽 설정: 용지·방향·여백·머리글·바닥글·쪽 번호">쪽 설정</button>
@@ -781,6 +782,10 @@
     <footer class="dlg-foot"><button class="btn" value="cancel">취소</button><button class="btn primary" value="ok">노트 만들기</button></footer>
   </form>
 </dialog>
+<div id="ohPad" class="oh-pad" data-ui hidden>
+  <div class="oh-head"><b>옛한글 입력</b><span class="oh-hint">키보드: <kbd>한/영</kbd>으로 영문 상태에서 2벌식대로 · <kbd>⇧K</kbd>ㆍ <kbd>⇧A</kbd>ㅿ <kbd>⇧D</kbd>ㆁ <kbd>⇧G</kbd>ㆆ · <kbd>`</kbd>방점 하나 <kbd>⇧`</kbd>방점 둘 · <kbd>\</kbd>음절 끊기 · ㅂ+ㅇ=ㅸ, ㅅ+ㄱ=ㅺ처럼 자음을 이어 치면 겹자음</span><button class="icon-btn sm" id="ohClose" title="옛한글 입력 끄기"><svg><use href="#i-close"/></svg></button></div>
+  <div class="oh-rows" id="ohRows"></div>
+</div>
 <input type="file" id="hwpImageInput" accept="image/png,image/jpeg" hidden>
 <input type="file" id="fileInput" accept="application/pdf,.pdf,.docx,.doc,.hwp,.hwpx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*,.heic,.heif" multiple hidden>
 <input type="file" id="insertPdfInput" accept="application/pdf,.pdf" hidden>

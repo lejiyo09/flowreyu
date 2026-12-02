@@ -890,6 +890,7 @@ async function openTypingDoc(meta) {
 
 /** 노트를 닫을 때: 편집기 정리 */
 function closeTyping() {
+  if (oh.on) { oh.on = false; ohCommit(); $('#fbOld').classList.remove('on'); $('#ohPad').hidden = true; }
   if (!typing) return;
   clearTimeout(typing.timer);
   typing.ed.destroy();
@@ -1416,6 +1417,7 @@ function typingTap(sx, sy) {
 let fmtRaf = 0, followCaret = false;
 /** moved: 글이 바뀌었거나 커서가 움직임 → 커서를 화면 안으로. 그 밖(쪽 나눔 갱신 등)은 도구 모음만 */
 function typingSelection(moved) {
+  if (oh.from != null && typing?.ed.editor.state.selection.from !== oh.sel) ohCommit(); // 다른 곳을 누르면 옛한글 조합 끝
   if (moved) followCaret = true;
   if (fmtRaf) return;
   fmtRaf = requestAnimationFrame(() => {
@@ -1608,6 +1610,84 @@ document.addEventListener('keydown', (e) => {
     renderColorPresets();
   }
   applyPresetColor(settings.get('typingColorActive'), !e.shiftKey);
+}, true);
+
+// ── 옛한글(중세국어) 입력: 2벌식 키(영문 상태) 또는 화면 자판 → 첫가끝 조합 (js/oldhangul.js) ──
+const oh = { on: false, comp: null, from: null, len: 0, sel: -1, mod: null, warned: false };
+async function setOldHangul(on) {
+  if (on && !typing) return;
+  oh.mod ||= await import('./oldhangul.js');
+  oh.comp ||= new oh.mod.Composer();
+  ohCommit();
+  oh.on = !!on;
+  $('#fbOld').classList.toggle('on', oh.on);
+  $('#ohPad').hidden = !oh.on;
+  if (oh.on && !$('#ohRows').childElementCount) buildOhPad();
+  if (!oh.on) typing?.ed.editor.commands.focus(undefined, { scrollIntoView: false }); // 끄고 나서 바로 이어 치기
+  if (oh.on) {
+    if (settings.get('tool') !== 'type') selectTool('type');
+    typing.ed.editor.commands.focus(undefined, { scrollIntoView: false });
+    toast('옛한글 입력: 한/영 키로 영문 상태에서 2벌식대로 치거나 아래 자판을 누르세요', { ms: 3200 });
+  }
+}
+function buildOhPad() {
+  const rows = $('#ohRows');
+  const key = (label, data, cls = '') => `<button type="button" class="oh-k ${cls}" ${data}>${label}</button>`;
+  rows.innerHTML = oh.mod.PAD_ROWS.map((r, i) => `<div class="oh-row">${r.map((j) => key(j, `data-j="${j}"`, i === 3 && 'ㆍㅿㆁㆆ'.includes(j) ? 'old' : '')).join('')}</div>`).join('') +
+    `<div class="oh-row">${key('방점 〮', 'data-tone="〮"', 'wide')}${key('방점 〯', 'data-tone="〯"', 'wide')}${key('끊기', 'data-act="cut"', 'wide')}${key('띄어쓰기', 'data-act="space"', 'space')}${key('⌫', 'data-act="back"', 'wide')}${key('↵', 'data-act="enter"', 'wide')}</div>`;
+}
+/** 확정 글 + 조합 중 글을 문서에 (조합 중인 부분은 갈아 끼움) */
+function ohWrite(commitText) {
+  const ed = typing?.ed.editor;
+  if (!ed) return;
+  const st = ed.state;
+  const comp = oh.comp.text(), txt = commitText + comp;
+  const from = oh.from != null ? oh.from : st.selection.from, to = oh.from != null ? oh.from + oh.len : st.selection.to;
+  oh.sel = from + txt.length; // 아래 dispatch 중 선택 변경 알림이 오므로 미리
+  let tr = txt ? st.tr.insertText(txt, from, to) : st.tr.delete(from, to);
+  if (/[ᄀ-ᇿ〮〯]/.test(txt)) { // 첫가끝 글자에는 옛한글을 모아 쓰는 글꼴
+    const mt = st.schema.marks.textStyle;
+    const cur = (st.storedMarks || st.doc.resolve(from).marks()).find((m) => m.type === mt);
+    if (mt) tr = tr.addMark(from, from + txt.length, mt.create({ ...(cur?.attrs || {}), fontFamily: oh.mod.OLD_HANGUL_FONT }));
+  }
+  ed.view.dispatch(tr.scrollIntoView());
+  if (comp) { oh.from = from + commitText.length; oh.len = comp.length; } else { oh.from = null; oh.len = 0; }
+}
+function ohCommit() { if (oh.comp) oh.comp.reset(); oh.from = null; oh.len = 0; }
+function ohInput(inp) {
+  const ed = typing?.ed.editor;
+  if (!ed) return;
+  if (!ed.isFocused) ed.view.focus();
+  if (inp.jamo) ohWrite(oh.comp.feed(inp.jamo));
+  else if (inp.tone) ohWrite(oh.comp.flush() + inp.tone);
+  else if (inp.cut) ohWrite(oh.comp.flush());
+  else if (inp.back) { if (oh.comp.back()) ohWrite(''); else { ohCommit(); ed.commands.command(({ tr, state }) => { const { from, empty } = state.selection; if (empty && from > 1) tr.delete(from - 1, from); else tr.deleteSelection(); return true; }); } }
+  else if (inp.space) { ohWrite(oh.comp.flush() + ' '); }
+  else if (inp.enter) { ohWrite(oh.comp.flush()); ed.commands.splitBlock(); }
+}
+$('#fbOld').addEventListener('mousedown', (e) => e.preventDefault());
+$('#fbOld').addEventListener('click', () => setOldHangul(!oh.on));
+$('#ohClose').addEventListener('click', () => setOldHangul(false));
+$('#ohPad').addEventListener('pointerdown', (e) => { if (e.target.closest('.oh-k')) e.preventDefault(); }); // 편집기 커서를 잃지 않게
+$('#ohPad').addEventListener('mousedown', (e) => { if (e.target.closest('.oh-k')) e.preventDefault(); });
+$('#ohRows').addEventListener('click', (e) => {
+  const b = e.target.closest('.oh-k');
+  if (!b) return;
+  if (b.dataset.j) ohInput({ jamo: b.dataset.j });
+  else if (b.dataset.tone) ohInput({ tone: b.dataset.tone });
+  else ohInput({ [b.dataset.act]: true });
+});
+document.addEventListener('keydown', (e) => {
+  if (!oh.on || !typing || !e.target.closest?.('.typing-doc')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) { ohCommit(); return; }
+  if (e.isComposing || e.keyCode === 229 || e.key === 'Process') { // 운영체제 한글 입력기가 켜져 있음: 가로챌 수 없음
+    if (!oh.warned) { oh.warned = true; toast('옛한글 입력은 영문 상태에서 쳐야 해요: 한/영 키를 눌러 주세요 (또는 아래 화면 자판)', { ms: 4000 }); }
+    return;
+  }
+  const inp = oh.mod.keyToInput(e.code, e.shiftKey);
+  if (inp) { e.preventDefault(); e.stopPropagation(); ohInput(inp); return; }
+  if (e.key === 'Backspace' && oh.comp.composing) { e.preventDefault(); e.stopPropagation(); ohInput({ back: true }); return; }
+  if (!['Shift', 'CapsLock'].includes(e.key)) ohCommit(); // 다른 키(띄어쓰기·방향키 등)는 조합을 끝내고 원래대로
 }, true);
 
 // ── 서식 도구 모음 ──
