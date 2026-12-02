@@ -9,6 +9,21 @@
 // 단위: twip(1/20pt), half-point(글자 크기), EMU(1/12700pt) → 편집기 단위(1 = 1pt).
 import { unzipSync, zipSync, strFromU8, strToU8 } from '../vendor/fflate/fflate.mjs';
 import { PAPER, DEFAULT_PAGE } from './typing-page.js';
+import { OLD_HANGUL_FONT } from './oldhangul.js';
+
+// 옛한글(첫가끝 자모·방점)이 든 글: 원래 글꼴이 이 기기에 없어도 모아 쓸 수 있는 글꼴로 이어지게
+const OLD_RE = /[\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u302E\u302F]/;
+function fixOldHangulFonts(node) {
+  if (node.type === 'text' && OLD_RE.test(node.text || '')) {
+    const marks = node.marks ? node.marks.map((m) => ({ ...m, attrs: { ...(m.attrs || {}) } })) : [];
+    let ts = marks.find((m) => m.type === 'textStyle');
+    if (!ts) { ts = { type: 'textStyle', attrs: {} }; marks.push(ts); }
+    const first = fontName(ts.attrs.fontFamily);
+    ts.attrs.fontFamily = first && !OLD_HANGUL_FONT.includes(first) ? `"${first}", ${OLD_HANGUL_FONT}` : OLD_HANGUL_FONT;
+    node.marks = marks;
+  }
+  if (node.content) node.content.forEach(fixOldHangulFonts);
+}
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -380,6 +395,7 @@ export function importDocx(bytes) {
   for (const k of ['customXml/', 'word/comments.xml', 'word/people.xml']) if (Object.keys(files).some((f) => f.startsWith(k))) { if (k.includes('comments')) W_('메모(댓글)'); }
   if (files['word/vbaProject.bin']) W_('매크로(VBA)');
   const list = (m) => [...m].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k));
+  content.forEach(fixOldHangulFonts);
   return { content: { type: 'doc', content }, page, warnings: list(warn), approx: list(approx) };
 }
 
@@ -820,9 +836,11 @@ export function exportDocx(doc, page, { title = '' } = {}) {
   const bullets = ['•', '◦', '▪'];
   const numFmts = ['decimal', 'lowerLetter', 'lowerRoman'];
   const numberingXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${NS}><w:abstractNum w:abstractNumId="1">${Array.from({ length: 9 }, (_, i) => lvl(i, 'bullet', bullets[i % 3], 720 + i * 360)).join('')}</w:abstractNum><w:abstractNum w:abstractNumId="2">${Array.from({ length: 9 }, (_, i) => lvl(i, numFmts[i % 3], `%${i + 1}.`, 720 + i * 360)).join('')}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num></w:numbering>`;
-  const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${rels.map((r) => `<Relationship Id="${r.id}" Type="${r.type}" Target="${xe(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`;
+  const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rIdFonts" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>${rels.map((r) => `<Relationship Id="${r.id}" Type="${r.type}" Target="${xe(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`;
   const exts = [...new Set(media.map((m) => m.path.split('.').pop()))];
-  const types = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${exts.map((e) => `<Default Extension="${e}" ContentType="image/${e}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>${parts['word/footer1.xml'] ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}${parts['word/header1.xml'] ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`;
+  const types = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${exts.map((e) => `<Default Extension="${e}" ContentType="image/${e}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>${parts['word/footer1.xml'] ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}${parts['word/header1.xml'] ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`;
+  // 글꼴 표: 옛한글 글꼴(함초롬바탕)이 없는 Word 는 맑은 고딕(윈도 8 이후 옛한글 조합 지원)으로 대신 쓰게
+  const fontTableXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:fonts ${NS}><w:font w:name="함초롬바탕"><w:altName w:val="맑은 고딕"/><w:charset w:val="81"/><w:family w:val="roman"/><w:pitch w:val="variable"/></w:font><w:font w:name="맑은 고딕"><w:altName w:val="Malgun Gothic"/><w:charset w:val="81"/><w:family w:val="swiss"/><w:pitch w:val="variable"/></w:font></w:fonts>`;
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   const files = {
     '[Content_Types].xml': types,
@@ -832,6 +850,7 @@ export function exportDocx(doc, page, { title = '' } = {}) {
     'word/document.xml': document,
     'word/styles.xml': stylesXml,
     'word/numbering.xml': numberingXml,
+    'word/fontTable.xml': fontTableXml,
     'word/settings.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings ${NS}><w:defaultTabStop w:val="720"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`,
     'word/_rels/document.xml.rels': docRels,
     ...parts,

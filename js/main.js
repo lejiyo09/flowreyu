@@ -1613,7 +1613,7 @@ document.addEventListener('keydown', (e) => {
 }, true);
 
 // ── 옛한글(중세국어) 입력: 2벌식 키(영문 상태) 또는 화면 자판 → 첫가끝 조합 (js/oldhangul.js) ──
-const oh = { on: false, comp: null, from: null, len: 0, sel: -1, mod: null, warned: false };
+const oh = { on: false, comp: null, from: null, len: 0, sel: -1, mod: null, warned: false, pend: null }; // pend: 먼저 눌러 둔 방점
 async function setOldHangul(on) {
   if (on && !typing) return;
   oh.mod ||= await import('./oldhangul.js');
@@ -1633,7 +1633,7 @@ function ohWrite(commitText) {
   const ed = typing?.ed.editor;
   if (!ed) return;
   const st = ed.state;
-  const comp = oh.comp.text(), txt = commitText + comp;
+  const comp = oh.comp.text() + (oh.comp.composing && oh.pend ? oh.pend : ''), txt = commitText + comp; // 먼저 누른 방점은 조합 중인 음절 뒤에
   const from = oh.from != null ? oh.from : st.selection.from, to = oh.from != null ? oh.from + oh.len : st.selection.to;
   oh.sel = from + txt.length; // 아래 dispatch 중 선택 변경 알림이 오므로 미리
   let tr = txt ? st.tr.insertText(txt, from, to) : st.tr.delete(from, to);
@@ -1654,17 +1654,33 @@ function ohWrite(commitText) {
   ed.view.dispatch(tr.scrollIntoView());
   if (comp) { oh.from = from + commitText.length; oh.len = comp.length; } else { oh.from = null; oh.len = 0; }
 }
-function ohCommit() { if (oh.comp) oh.comp.reset(); oh.from = null; oh.len = 0; }
+function ohCommit() { if (oh.comp) oh.comp.reset(); oh.from = null; oh.len = 0; oh.pend = null; }
+/** 조합 끝 → 확정 글 (먼저 눌러 둔 방점이 있으면 그 음절 뒤에) */
+function ohFlush() { const t = oh.comp.flush(), r = t ? t + (oh.pend || '') : ''; oh.pend = null; return r; }
+/** 커서 바로 앞 글자가 한글 음절(완성형 또는 첫가끝의 끝)인지 */
+function ohAfterSyllable() {
+  const st = typing.ed.editor.state, $p = st.doc.resolve(st.selection.from);
+  const c = $p.parent.textBetween(Math.max(0, $p.parentOffset - 1), $p.parentOffset, undefined, '￼');
+  return /[가-힣ᅡ-ᇿힰ-퟿]/.test(c);
+}
 function ohInput(inp) {
   const ed = typing?.ed.editor;
   if (!ed) return;
   if (!ed.isFocused) ed.view.focus();
-  if (inp.jamo) ohWrite(oh.comp.feed(inp.jamo));
-  else if (inp.tone) ohWrite(oh.comp.flush() + inp.tone);
-  else if (inp.cut) ohWrite(oh.comp.flush());
-  else if (inp.back) { if (oh.comp.back()) ohWrite(''); else { ohCommit(); ed.commands.command(({ tr, state }) => { const { from, empty } = state.selection; if (empty && from > 1) tr.delete(from - 1, from); else tr.deleteSelection(); return true; }); } }
-  else if (inp.space) { ohWrite(oh.comp.flush() + ' '); }
-  else if (inp.enter) { ohWrite(oh.comp.flush()); ed.commands.splitBlock(); }
+  if (inp.jamo) {
+    const out = oh.comp.feed(inp.jamo);
+    if (out && oh.pend) { const pend = oh.pend; oh.pend = null; ohWrite(out + pend); } // 방점을 먼저 누른 음절이 확정됨
+    else ohWrite(out);
+  } else if (inp.tone) {
+    // 방점: 조합 중이거나 바로 앞이 한글 음절이면 그 음절에. 앞이 한자·띄어쓰기·줄 처음이면 다음에 칠 음절에 붙임
+    // (점이 음절 왼쪽에 찍히니 먼저 누르는 경우: 世 + ₩ + 솅 → 世솅〮)
+    if (oh.comp.composing) { const t = oh.comp.flush(); oh.pend = null; ohWrite(t + inp.tone); }
+    else if (ohAfterSyllable()) ohWrite(inp.tone);
+    else { oh.pend = inp.tone; toast(inp.tone === '\u302F' ? '방점 둘: 다음에 치는 음절에 붙어요' : '방점 하나: 다음에 치는 음절에 붙어요', { ms: 1200 }); }
+  } else if (inp.cut) ohWrite(ohFlush());
+  else if (inp.back) { if (!oh.comp.composing && oh.pend) { oh.pend = null; return; } if (oh.comp.back()) ohWrite(''); else { ohCommit(); ed.commands.command(({ tr, state }) => { const { from, empty } = state.selection; if (empty && from > 1) tr.delete(from - 1, from); else tr.deleteSelection(); return true; }); } }
+  else if (inp.space) { ohWrite(ohFlush() + ' '); }
+  else if (inp.enter) { ohWrite(ohFlush()); ed.commands.splitBlock(); }
 }
 $('#fbOld').addEventListener('mousedown', (e) => e.preventDefault());
 $('#fbOld').addEventListener('click', () => setOldHangul(!oh.on));
