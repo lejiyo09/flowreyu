@@ -452,8 +452,8 @@ async function cardAction(a, d) {
     } catch (err) { busy(null); toast('사본 만들기 실패: ' + store.describeError(err), { error: true }); }
     renderLibrary();
   } else if (a === 'del') {
-    // 바로 지우지 않고 휴지통으로 (30일 뒤 이 기기에서만 비움 · 동기화 폴더의 과거 버전은 계속 남음)
-    if (!confirm(`"${d.name}"을(를) 휴지통으로 옮길까요?\n휴지통에서 언제든 되살릴 수 있고, 30일이 지나면 이 기기에서 비워집니다.`)) return;
+    // 바로 지우지 않고 휴지통으로 (2달 뒤 자동으로 비움)
+    if (!confirm(`"${d.name}"을(를) 휴지통으로 옮길까요?\n휴지통에서 2달 동안 되살릴 수 있고, 지나면 자동으로 지워집니다.`)) return;
     try { await store.trashDoc(d.id); dropTab(d.id); toast('휴지통으로 옮겼습니다'); backupSoon(); }
     catch (err) { toast('삭제 실패: ' + store.describeError(err), { error: true }); }
     renderLibrary();
@@ -5611,8 +5611,8 @@ $('#btnEmptyRestore').addEventListener('click', () => restoreBackup(true));
 $('#btnBackupOff').addEventListener('click', async () => { if (!confirm('동기화를 끌까요? (폴더의 파일과 이 기기의 노트는 그대로 남습니다)')) return; const m = await bkMod(); await m.stopBackup(); renderBackupUi(); toast('동기화를 껐습니다'); });
 $('#backupBar button').addEventListener('click', async () => { const m = await bkMod(); if (await m.regrant()) { toast('동기화를 다시 켰습니다'); backupNow(); } renderBackupUi(); });
 
-// ── 휴지통: 지운 노트는 30일 동안 이 기기에 남김 (동기화 폴더의 revision 은 기간과 상관없이 남음) ──
-const TRASH_DAYS = 30;
+// ── 휴지통: 지운 노트는 2달(60일) 동안 남김 → 지나면 자동으로 지움 (동기화 폴더도 같은 기간 뒤 정리, js/sync.js gc) ──
+const TRASH_DAYS = 60;
 async function purgeTrash() {
   const old = (await store.listTrash().catch(() => [])).filter((d) => d.trashed < Date.now() - TRASH_DAYS * 864e5);
   for (const d of old) await permanentDelete(d.id);
@@ -5629,10 +5629,10 @@ async function openTrash() {
     const row = document.createElement('div');
     row.className = 'row';
     const left = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - d.trashed) / 864e5));
-    row.innerHTML = `<span><b class="tn"></b><small>${new Date(d.trashed).toLocaleString('ko-KR')}에 지움 · ${left}일 뒤 이 기기에서 비움</small></span><span class="btns"><button type="button" class="btn sm primary" data-r>되살리기</button><button type="button" class="btn sm danger" data-x>지금 비우기</button></span>`;
+    row.innerHTML = `<span><b class="tn"></b><small>${new Date(d.trashed).toLocaleString('ko-KR')}에 지움 · ${left}일 뒤 자동 삭제</small></span><span class="btns"><button type="button" class="btn sm primary" data-r>되살리기</button><button type="button" class="btn sm danger" data-x>지금 비우기</button></span>`;
     row.querySelector('.tn').textContent = d.name;
     row.querySelector('[data-r]').onclick = async () => { await store.untrashDoc(d.id); toast(`"${d.name}"을(를) 되살렸습니다`); backupSoon(); openTrash(); renderLibrary(); };
-    row.querySelector('[data-x]').onclick = async () => { if (!confirm(`"${d.name}"을(를) 이 기기에서 완전히 지울까요?\n동기화 폴더를 쓰고 있으면 그 폴더의 과거 버전에는 남습니다.`)) return; await permanentDelete(d.id); openTrash(); renderLibrary(); };
+    row.querySelector('[data-x]').onclick = async () => { if (!confirm(`"${d.name}"을(를) 지금 완전히 지울까요? (되살릴 수 없습니다)`)) return; await permanentDelete(d.id); openTrash(); renderLibrary(); };
     list.appendChild(row);
   }
   if (!dlg.open) dlg.showModal();

@@ -7,7 +7,13 @@
 //   devices/<deviceId>.json            기기마다 자기 파일만 씀 (여러 기기가 같은 파일을 덮어쓰지 않음).
 //                                      아는 head·폴더 목록 — 언제든 다시 만들 수 있는 인덱스일 뿐, 정답은 revs/ 를 훑은 결과
 //
-// 원칙: 무엇도 조용히 덮어쓰거나 지우지 않는다.
+// 원칙: 무엇도 조용히 덮어쓰거나 지우지 않는다. 지우는 곳은 오래된 이전 버전 정리(gc) 하나뿐:
+//   - 다른 버전으로 바뀐 지 KEEP_DAYS(30일) 지난 이전 revision. 단 현재 head, 이 기기·최근(60일 안) 다른 기기가 기준으로 쓰는 revision,
+//     아직 합치지 않은 동시 수정(head 여럿)이 있는 노트는 건드리지 않음
+//   - 휴지통(tombstone head) 노트: TRASH_DAYS(60일) 동안은 마지막 내용 revision 을 남김(다른 기기에서도 휴지통에서 꺼낼 수 있게),
+//     지나면 tombstone 하나만 남김 (다른 기기가 지워진 노트로 알도록)
+//   - 어느 revision 도 가리키지 않는 object, 읽을 수 없는(쓰다 끊긴) revision 파일: OBJECT_GRACE_DAYS(7일) 유예 뒤
+//     (다른 기기가 object 를 막 올리고 revision 을 쓰기 직전일 수 있어서)
 // - 같은 부모에서 두 기기가 고치면 head 가 둘 → 둘 다 파일로 남고, 구조적으로 병합한 새 revision(부모 둘)을 만든다
 // - 병합: 쪽(페이지)·필기 객체(id) 단위 3-way. 같은 객체를 양쪽이 다르게 고쳤으면 둘 다 남김(충돌 사본 id~태그)
 //         원본(PDF 구조·한글)을 양쪽이 다르게 바꿨으면 한쪽을 "충돌 사본" 노트로 통째로 보존
@@ -20,6 +26,10 @@
 
 export const ROOT = 'FlexNote-sync';
 export const FORMAT = 'flexnote-rev';
+export const KEEP_DAYS = 30; // 이전 버전 보관 (바뀐 뒤)
+export const TRASH_DAYS = 60; // 휴지통 보관
+export const OBJECT_GRACE_DAYS = 7;
+const DAY = 864e5;
 // 기기마다·열 때마다 바뀌는 값: 내용 해시·충돌 판단에서 뺌 (최신 값을 따름)
 export const VOLATILE_META = new Set(['view', 'opened', 'thumb', 'updated', 'fileRev', 'galleryChecked', 'trashed']);
 
@@ -264,7 +274,9 @@ export function createSync(env) {
     let d;
     try { d = await noteDir(id); } catch (e) { if (e?.name === 'NotFoundError' || e?.name === 'TypeMismatchError') return out; throw e; }
     const c = (cache[id] ||= {});
+    const seenNames = new Set();
     for (const [name, fh] of await files(d)) {
+      seenNames.add(name);
       if (!name.endsWith('.json')) continue;
       const f = await fh.getFile();
       let ent = c[name];
@@ -272,8 +284,10 @@ export function createSync(env) {
         ent = { size: f.size, h: await readHeader(id, name, f), at: now() };
         c[name] = ent;
       }
+      ent.mtime = f.lastModified || 0;
       if (ent.h && (ent.ok || (ent.ok = await complete(ent.h)))) out.set(ent.h.revisionId, ent.h); // object 는 불변이라 한 번 완전하면 계속 완전
     }
+    for (const n of Object.keys(c)) if (!seenNames.has(n)) delete c[n]; // 정리된 파일
     return out;
   }
   async function readHeader(id, name, file) {
@@ -386,7 +400,9 @@ export function createSync(env) {
     } else if (localGoneByUser) localHash = await contentHash(null);
     const revs = await scanRevs(id);
     const hs = heads(revs);
-    const base = st.base && revs.has(st.base) ? st.base : null;
+    let base = st.base && revs.has(st.base) ? st.base : null;
+    // 기준 revision 이 정리돼 없어졌어도, 로컬 내용이 어떤 revision 과 같으면 그것을 기준으로 (쓸데없는 새 버전을 만들지 않게)
+    if (!base && localHash) for (const [rid, h] of revs) if (h.contentHash === localHash && (!base || h.updatedAt > revs.get(base).updatedAt)) base = rid;
     const baseHash = base ? revs.get(base).contentHash : null;
     const remember = (baseId, hash) => { st.base = baseId; st.localHash = hash; st.stamp = stamp; };
 
@@ -471,7 +487,7 @@ export function createSync(env) {
     const headsMap = {}; for (const [id, s] of Object.entries(state)) if (s.base) headsMap[id] = s.base;
     const folders = env.folders ? env.folders() : [];
     const dev = { format: 'flexnote-device', deviceId: env.deviceId, label: env.label || '', updatedAt: now(), heads: headsMap, folders };
-    const devKey = await sha256(canonical({ ...dev, updatedAt: 0 }));
+    const devKey = await sha256(canonical({ ...dev, updatedAt: Math.floor(now() / (7 * DAY)) })); // 바뀐 것이 없어도 1주일에 한 번은 (살아 있는 기기로 보이게)
     if ((await store.kvGet('syncDevKey')) !== devKey) { // 바뀐 것이 있을 때만 (드라이브에 쓸데없이 올리지 않게)
       const bytes = enc.encode(JSON.stringify(dev));
       await writeVerified(devDir, env.deviceId + '.json', bytes, await sha256(bytes));
@@ -493,8 +509,62 @@ export function createSync(env) {
     sum.devices = others.length;
     // 대기 중 (아직 못 올린 변경): 지금 상태 기준으로 다시 셈
     for (const d of await store.listDocs(true)) { const s = state[d.id]; if (!s || s.stamp !== stampOf(d, await store.countBlobs(d.id))) sum.pending++; }
+    // 오래된 이전 버전 정리: 하루에 한 번
+    if (env.gc !== false && now() - ((await store.kvGet('syncGcAt')) || 0) > DAY) {
+      sum.gc = await gc(others);
+      await store.kvSet('syncGcAt', now());
+    }
     await saveState();
     return sum;
+  }
+
+  /**
+   * 오래된 이전 버전 정리 → {revs, objects, junk} 지운 개수.
+   * 남기는 것: 현재 head · 이 기기와 최근 60일 안에 동기화한 다른 기기가 기준으로 쓰는 revision · 바뀐 지 30일이 안 된 이전 버전 ·
+   *           합치지 않은 동시 수정이 있는 노트 전부 · 휴지통 60일 동안 마지막 내용
+   */
+  async function gc(others) {
+    const out = { revs: 0, objects: 0, junk: 0 };
+    const t = now();
+    const pinned = new Set();
+    for (const s of Object.values(state)) if (s.base) pinned.add(s.base);
+    for (const o of others) if ((o.updatedAt || 0) > t - TRASH_DAYS * DAY) for (const r of Object.values(o.heads || {})) pinned.add(r);
+    const referenced = new Set();
+    const del = async (dir, name) => { try { await dir.removeEntry(name); return true; } catch (e) { if (e?.name === 'NotFoundError') return false; throw e; } };
+    for (const [id, d] of await dirs(revsDir)) {
+      const revs = await scanRevs(id);
+      const hs = heads(revs);
+      const keep = new Set(hs);
+      const gone = new Set();
+      for (const r of revs.keys()) if (pinned.has(r)) keep.add(r);
+      if (hs.length === 1) {
+        const head = revs.get(hs[0]);
+        // 각 revision 이 다른 버전으로 바뀐 때 = 가장 이른 자식의 시각
+        const replacedAt = new Map();
+        for (const h of revs.values()) for (const p of h.parents) replacedAt.set(p, Math.min(replacedAt.get(p) ?? Infinity, h.updatedAt));
+        if (head.deleted) {
+          if (head.updatedAt > t - TRASH_DAYS * DAY) { // 휴지통 기간: 마지막 내용을 남김
+            const seen = new Set(), q = [...head.parents];
+            while (q.length) { const x = q.shift(); if (seen.has(x) || !revs.has(x)) continue; seen.add(x); if (!revs.get(x).deleted) { keep.add(x); break; } q.push(...revs.get(x).parents); }
+          }
+          for (const r of revs.keys()) if (!keep.has(r) && (head.updatedAt <= t - TRASH_DAYS * DAY || (replacedAt.get(r) ?? Infinity) <= t - KEEP_DAYS * DAY)) { if (await del(d, r + '.json')) { out.revs++; gone.add(r); } }
+        } else {
+          for (const r of revs.keys()) if (!keep.has(r) && (replacedAt.get(r) ?? Infinity) <= t - KEEP_DAYS * DAY) { if (await del(d, r + '.json')) { out.revs++; gone.add(r); } }
+        }
+      }
+      // 남은 revision(아직 object 가 다 오지 않은 것도)이 가리키는 object · 오래된 깨진 파일
+      for (const [name, ent] of Object.entries(cache[id] || {})) {
+        if (ent.h) { if (!gone.has(ent.h.revisionId)) for (const o of ent.h.objects) referenced.add(o.hash); continue; }
+        if ((ent.mtime || 0) && ent.mtime < t - OBJECT_GRACE_DAYS * DAY) { if (await del(d, name)) { out.junk++; delete cache[id][name]; } }
+      }
+      for (const r of gone) delete cache[id]?.[r + '.json'];
+    }
+    for (const [name, fh] of await files(objDir)) {
+      if (referenced.has(name)) continue;
+      const f = await fh.getFile();
+      if ((f.lastModified || t) < t - OBJECT_GRACE_DAYS * DAY && await del(objDir, name)) out.objects++;
+    }
+    return out;
   }
 
   /** 이 노트의 revision 목록 (과거 버전) */
@@ -502,5 +572,5 @@ export function createSync(env) {
   /** 과거 revision 을 새 노트로 꺼내기 (지금 노트는 그대로) */
   async function restoreRevision(id, revId) { await open(); const c = await readRev(id, revId); if (!c) throw new Error('삭제 표시 revision 입니다'); return conflictCopy(id, c, 'history'); }
 
-  return { run, history, restoreRevision, _internal: { scanRevs, heads, open } };
+  return { run, history, restoreRevision, gc: async () => { await open(); return gc([]); }, _internal: { scanRevs, heads, open } };
 }

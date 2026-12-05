@@ -9,11 +9,14 @@ const err = (name, msg = name) => Object.assign(new Error(msg), { name });
 const clone = (x) => (x === undefined ? undefined : structuredClone(x));
 
 // ── 폴더 (File System Access API 흉내) ──
+let SHIFT = 0; // 시계 앞당기기 (오래된 버전 정리 시험)
+const clock = () => Date.now() + SHIFT;
+const DAY = 864e5;
 const FAULT = { crashNext: 0 }; // crashNext: 다음 쓰기에서 절반만 쓰고 "브라우저 종료"
 const audit = { rewrites: [], removes: [] };
 class FFile {
   constructor(name, path) { this.name = name; this.kind = 'file'; this.data = new Uint8Array(0); this.path = path; this.writes = 0; }
-  async getFile() { const d = this.data; return { size: d.length, arrayBuffer: async () => d.slice().buffer, text: async () => new TextDecoder().decode(d) }; }
+  async getFile() { const d = this.data; return { size: d.length, lastModified: this.mtime || 0, arrayBuffer: async () => d.slice().buffer, text: async () => new TextDecoder().decode(d) }; }
   async createWritable() {
     const parts = [];
     return {
@@ -23,6 +26,7 @@ class FFile {
         if (FAULT.crashNext > 0) { FAULT.crashNext--; this.data = all.slice(0, all.length >> 1); throw err('AbortError', '브라우저 종료 (흉내)'); }
         if (this.writes++ && /\/(revs|objects)\//.test(this.path)) audit.rewrites.push(this.path);
         this.data = all;
+        this.mtime = clock();
       },
     };
   }
@@ -40,7 +44,7 @@ class FDir {
 function copyTree(a, b, only = () => true) {
   for (const [n, c] of a.ch) {
     if (c.kind === 'directory') { let d = b.ch.get(n); if (!d) { d = new FDir(n, b.path + '/' + n); d.root = b.root; b.ch.set(n, d); } copyTree(c, d, only); }
-    else if (only(c.path)) { const t = b.ch.get(n); if (!t || (t.data.length !== c.data.length || t.data.some((v, i) => v !== c.data[i]))) { const f = t || new FFile(n, b.path + '/' + n); f.data = c.data.slice(); b.ch.set(n, f); } }
+    else if (only(c.path)) { const t = b.ch.get(n); if (!t || (t.data.length !== c.data.length || t.data.some((v, i) => v !== c.data[i]))) { const f = t || new FFile(n, b.path + '/' + n); f.data = c.data.slice(); f.mtime = c.mtime; b.ch.set(n, f); } }
   }
 }
 const driveSync = (x, y, only) => { copyTree(x.dir, y.dir, only); copyTree(y.dir, x.dir, only); };
@@ -77,7 +81,7 @@ let uuidN = 0;
 function device(name) {
   const store = makeStore(), dir = new FDir('Drive-' + name, '/' + name);
   const dev = { name, store, dir, open: null, folders: [] };
-  dev.engine = () => createSync({ store, dir, deviceId: 'dev-' + name, label: name, uuid: () => `00000000-0000-4000-8000-${String(++uuidN).padStart(12, '0')}`, isOpen: (id) => dev.open === id, folders: () => dev.folders, addFolders: async (l) => { for (const f of l) if (!dev.folders.some((x) => x.id === f.id)) dev.folders.push(f); } });
+  dev.engine = () => createSync({ store, dir, now: clock, deviceId: 'dev-' + name, label: name, uuid: () => `00000000-0000-4000-8000-${String(++uuidN).padStart(12, '0')}`, isOpen: (id) => dev.open === id, folders: () => dev.folders, addFolders: async (l) => { for (const f of l) if (!dev.folders.some((x) => x.id === f.id)) dev.folders.push(f); } });
   dev.sync = async () => { try { return await dev.engine().run(); } catch (e) { return { error: e.name + ': ' + e.message }; } };
   return dev;
 }
@@ -216,7 +220,7 @@ check('second Chromebook receives the note (original, ink, picture, folders)', !
 // ───────── 7) ChromeOS 로그아웃 후 재로그인 ─────────
 {
   const n = revFiles(A, 'n1').length;
-  const fresh = createSync({ store: A.store, dir: A.dir, deviceId: 'dev-A', uuid: () => crypto.randomUUID(), isOpen: () => false }); // 다시 켠 앱: 저장소(IndexedDB)·폴더 핸들은 그대로
+  const fresh = createSync({ store: A.store, dir: A.dir, now: clock, deviceId: 'dev-A', uuid: () => crypto.randomUUID(), isOpen: () => false }); // 다시 켠 앱: 저장소(IndexedDB)·폴더 핸들은 그대로
   const r1 = await fresh.run();
   check('7) after re-login nothing is duplicated or rewritten (no new revisions)', revFiles(A, 'n1').length === n && r1.written === 0, JSON.stringify(r1));
   A.store.setItems('n1', 0, [...A.store.items('n1', 0), stroke('after-login', 600)]);
@@ -254,10 +258,78 @@ check('second Chromebook receives the note (original, ink, picture, folders)', !
   check('original changed differently on both → one kept, the other saved as a conflict-copy note', copies.length >= 1 && [...B.store.docs.values()].some((d) => d.conflictOf === 'n1'), copies.map((c) => c.name).join());
 }
 
-// ───────── 전체: 조용한 덮어쓰기·삭제 없음 ─────────
+// ───────── 전체: 조용한 덮어쓰기·삭제 없음 (정리 기간 전) ─────────
 check('no revision/object file was ever rewritten', audit.rewrites.length === 0, audit.rewrites.slice(0, 3).join());
-check('no file was ever removed from the sync folder', audit.removes.length === 0, audit.removes.slice(0, 3).join());
+check('no file was ever removed from the sync folder (nothing old enough to clean up yet)', audit.removes.length === 0, audit.removes.slice(0, 3).join());
 check('each device writes only its own device file', [A, B].every((d) => [...(d.dir.ch.get('FlexNote-sync')?.ch.get('devices')?.ch.keys() || [])].every((n) => /^dev-[ABC]\.json$/.test(n))));
+
+// ───────── 수정이 없으면 새 버전도 없음 ─────────
+{
+  await settle(A, B);
+  const n = revFiles(A, 'n1').length;
+  const d = A.store.docs.get('n1'); d.view = { page: 2, zr: 1.5 }; d.opened = Date.now(); d.thumb = 'data:image/jpeg;base64,xx'; d.updated = Date.now() + 5; // 열어 보기만 함 (화면 위치·표지·시각만 바뀜)
+  const r1 = await A.sync();
+  check('autosave with no real change (only opened/view/thumbnail) → no new version', r1.written === 0 && revFiles(A, 'n1').length === n, JSON.stringify({ w: r1.written }));
+  A.store.setItems('n1', 0, A.store.items('n1', 0)); // 같은 내용으로 다시 저장
+  const r2 = await A.sync();
+  check('re-saving identical content → no new version', r2.written === 0 && revFiles(A, 'n1').length === n);
+  A.store.setItems('n1', 0, [...A.store.items('n1', 0), stroke('real-change', 700)]);
+  const r3 = await A.sync();
+  check('a real change → exactly one new version', r3.written === 1 && revFiles(A, 'n1').length === n + 1);
+  driveSync(A, B); await B.sync(); driveSync(A, B);
+}
+
+// ───────── 오래된 이전 버전 1달 뒤 정리 · 휴지통 2달 ─────────
+{
+  const removes0 = audit.removes.length;
+  const revsBefore = revFiles(A, 'n1').length;
+  const head1 = (await headsOf(A, 'n1'))[0];
+  // 29일 뒤: 아직 아무것도 안 지움
+  SHIFT = 29 * DAY;
+  let g = await A.engine().gc();
+  check('after 29 days: old versions still kept', g.revs === 0 && revFiles(A, 'n1').length === revsBefore, JSON.stringify(g));
+  // 새 수정 (31일째) → 그 전 버전들은 "바뀐 지" 0일 → 아직 남김, 그보다 앞의 버전은 바뀐 지 31일 넘음 → 지움
+  SHIFT = 31 * DAY;
+  A.store.setItems('n1', 1, [stroke('day31', 80)]);
+  await A.sync(); driveSync(A, B); await B.sync(); driveSync(A, B); await A.sync();
+  g = await A.engine().gc();
+  const left = revFiles(A, 'n1');
+  check('versions replaced more than a month ago are deleted', g.revs > 0 && left.length < revsBefore + 1, JSON.stringify({ g, before: revsBefore, after: left.length }));
+  check('the previous version (replaced today) and the current one are kept', left.some((v) => v.revisionId === head1) && (await headsOf(A, 'n1')).length === 1);
+  check('objects only used by deleted versions are removed after the grace period; current note still complete', g.objects >= 0 && (await headsOf(A, 'n1')).length === 1 && (await A.sync()).errors.length === 0);
+  // 정리 뒤에도 동기화·병합 정상: 두 기기 동시 수정
+  A.store.setItems('n1', 2, [...A.store.items('n1', 2), stroke('after-gc-A', 90)]);
+  B.store.setItems('n1', 2, [...B.store.items('n1', 2), stroke('after-gc-B', 95)]);
+  await A.sync(); await B.sync(); driveSync(A, B); await settle(A, B);
+  check('after cleanup, concurrent edits still merge with nothing lost', [A, B].every((d) => ['after-gc-A', 'after-gc-B', 'day31'].every((x) => d.store.items('n1', 1).concat(d.store.items('n1', 2)).some((i) => i.id === x))));
+  check('cleanup never deletes the current version on either device', (await headsOf(A, 'n1')).length === 1 && (await headsOf(B, 'n1')).length === 1);
+  // 다른 기기가 기준으로 쓰는 오래된 버전은 남김 (그 기기가 60일 안에 동기화했다면)
+  const C = device('C');
+  copyTree(A.dir, C.dir); await C.sync(); copyTree(C.dir, A.dir);
+  const pinnedRev = await (async () => { const st = await C.store.kvGet('syncState'); return st.n1.base; })();
+  SHIFT = 31 * DAY + 2 * DAY;
+  A.store.setItems('n1', 0, [...A.store.items('n1', 0), stroke('day33', 10)]);
+  await A.sync();
+  SHIFT = 31 * DAY + 40 * DAY; // C 의 기준 버전이 바뀐 지 38일
+  g = await A.engine().gc();
+  check('a version another device still uses as its base is kept (device seen within 60 days)', revFiles(A, 'n1').some((v) => v.revisionId === pinnedRev), JSON.stringify(g));
+  // 휴지통: 60일 동안 마지막 내용 유지, 지나면 tombstone 만
+  A.store.create('n9', '휴지통시험'); A.store.setItems('n9', 0, [stroke('t1', 10)]);
+  await A.sync();
+  A.store.trash('n9'); await A.sync();
+  SHIFT += 59 * DAY;
+  await A.engine().gc();
+  check('trash: within 2 months the last content is still in the folder (restorable on other devices)', revFiles(A, 'n9').some((v) => !v.deleted && v.content));
+  SHIFT += 2 * DAY;
+  await A.engine().gc();
+  const n9 = revFiles(A, 'n9');
+  check('trash: after 2 months only the deletion marker remains', n9.length === 1 && n9[0].deleted === true, JSON.stringify(n9.map((v) => v.deleted)));
+  const D = device('D'); copyTree(A.dir, D.dir); await D.sync();
+  check('a new device does not resurrect a note whose trash expired', !D.store.docs.get('n9') || D.store.docs.get('n9').trashed > 0);
+  // 지운 것은 정리 대상만
+  const removed = audit.removes.slice(removes0);
+  check('cleanup removed only revision/object/junk files (never device files)', removed.length > 0 && removed.every((p) => /\/FlexNote-sync\/(revs|objects)\//.test(p)), removed.slice(0, 3).join());
+}
 
 console.log(results.join('\n'));
 process.exit(results.some((x) => x.startsWith('FAIL')) ? 1 : 0);

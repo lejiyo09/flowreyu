@@ -65,6 +65,21 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   const files2 = await listDir();
   check('unchanged notes: no new revision, nothing rewritten', Object.keys(files2).length === Object.keys(files).length && Object.keys(files).every((n) => files2[n] === files[n]));
   await page.keyboard.press('Escape');
+  // 노트를 열었다 닫기만 함 (자동 저장·화면 위치·표지 갱신은 있어도 내용은 그대로) → 새 버전 없음
+  await page.locator('.doc-card').first().click();
+  await page.waitForSelector('#editor:not([hidden])');
+  await page.waitForTimeout(1200);
+  await E(() => __flexnote.viewer.setCamera(__flexnote.viewer.cam.tx, __flexnote.viewer.cam.ty - 300, __flexnote.viewer.cam.z));
+  await page.waitForTimeout(800);
+  await page.click('#btnBack');
+  await page.waitForSelector('#library:not([hidden])');
+  await page.waitForTimeout(1500);
+  await page.click('#btnLibSettings');
+  await page.click('#btnBackupNow');
+  await page.waitForTimeout(1500);
+  const files3 = await listDir();
+  check('opening and closing a note without editing creates no new version', Object.keys(files3).filter((n) => n.includes('/revs/')).length === Object.keys(files).filter((n) => n.includes('/revs/')).length, String(Object.keys(files3).length));
+  await page.keyboard.press('Escape');
 
   // 이름을 바꾸면 새 revision 이 더해지고, 지난 revision 은 그대로 남음
   const pdfId = await E(async () => (await __flexnote.store.listDocs()).find((d) => d.name === 'sample').id);
