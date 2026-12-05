@@ -109,7 +109,7 @@ export async function deviceId() {
  * hooks: {isOpen(id), folders(), addFolders(list)} → 요약 (backup.sync 에도 보관)
  * 예전 방식(.flexnote 덮어쓰기)은 더 이상 쓰지 않음 — 기존 .flexnote 파일은 지우지도 고치지도 않고 되살리기에서 읽기만
  */
-export async function runBackup(hooks = {}) {
+export async function runBackup(hooks = {}, opts = {}) {
   if (!backup.dir || backup.busy) return null;
   try { backup.perm = await backup.dir.queryPermission({ mode: 'readwrite' }); } catch { backup.perm = 'prompt'; }
   if (backup.perm !== 'granted') { backup.state = 'paused'; return null; }
@@ -120,8 +120,10 @@ export async function runBackup(hooks = {}) {
       store, dir: backup.dir, deviceId: await deviceId(),
       label: (navigator.userAgentData?.platform || navigator.platform || '') + ' ' + new Date().toLocaleDateString('ko-KR'),
       isOpen: hooks.isOpen, folders: hooks.folders, addFolders: hooks.addFolders,
+      minRevisionGapMs: 10 * 60 * 1000, // 고치는 중인 노트는 10분에 한 번까지 새 버전 (닫거나 "지금 동기화"면 바로)
+      minDeviceGapMs: 30 * 60 * 1000, // 기기 파일은 30분에 한 번까지
     });
-    const sum = await eng.run();
+    const sum = await eng.run(opts);
     backup.sync = sum;
     backup.last = sum.at;
     backup.count = (await store.listDocs()).length;

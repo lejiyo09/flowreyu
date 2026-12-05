@@ -347,6 +347,7 @@ export function createSync(env) {
     };
     const bytes = enc.encode(JSON.stringify(rev));
     await writeVerified(await noteDir(id, true), rev.revisionId + '.json', bytes, await sha256(bytes));
+    (state[id] ||= {}).lastWriteAt = now(); // 10분 간격 계산용
     return rev;
   }
   const strip = (c) => ({ ...c, meta: { ...c.meta, trashed: undefined } });
@@ -385,7 +386,7 @@ export function createSync(env) {
   }
 
   // ── 노트 하나 ──
-  async function syncNote(id, sum, tombMap) {
+  async function syncNote(id, sum, tombMap, opts = {}) {
     const st = (state[id] ||= {});
     const meta = await store.getDoc(id);
     const nBlobs = meta ? await store.countBlobs(id) : 0;
@@ -416,9 +417,12 @@ export function createSync(env) {
     }
     if (hs.length === 1 && hs[0] === base) { // 상대는 그대로
       if (localHash === null || localHash === baseHash) { st.stamp = stamp; if (localHash) st.localHash = localHash; return; }
+      // 고치는 중에는 너무 잘게 올리지 않음: 같은 노트는 minGap 안에 한 번만 (노트를 닫거나 "지금 동기화"면 force)
+      const gap = env.minRevisionGapMs || 0;
+      if (gap && !opts.force && st.lastWriteAt && now() - st.lastWriteAt < gap) { sum.waiting++; return; }
       await loadSnap();
       const r = await writeRev(id, [base], snap?.content ? snap : null, meta?.trashed || tombMap[id]);
-      remember(r.revisionId, r.contentHash); st.lastWritten = r.revisionId; sum.written++;
+      remember(r.revisionId, r.contentHash); st.lastWritten = r.revisionId; st.lastWriteAt = now(); sum.written++;
       return;
     }
     // 상대에 새 revision 이 있거나(내 base 이후) head 가 여럿(동시 수정)
@@ -469,15 +473,15 @@ export function createSync(env) {
   }
 
   /** 한 번 동기화 → 요약 */
-  async function run() {
-    const sum = { written: 0, applied: 0, deferred: 0, copies: 0, conflicts: [], errors: [], pending: 0, confirmed: 0, writtenNotes: 0, at: now() };
+  async function run(opts = {}) {
+    const sum = { waiting: 0, written: 0, applied: 0, deferred: 0, copies: 0, conflicts: [], errors: [], pending: 0, confirmed: 0, writtenNotes: 0, at: now() };
     await open();
     const local = await store.listDocs(true);
     const tombMap = await tombs();
     const ids = new Set([...local.map((d) => d.id), ...Object.keys(tombMap)]);
     for (const [n] of await dirs(revsDir)) ids.add(n);
     for (const id of [...ids].sort()) {
-      try { await syncNote(id, sum, tombMap); }
+      try { await syncNote(id, sum, tombMap, opts); }
       catch (e) {
         if (isGone(e)) throw e; // 폴더가 끊김: 전체 중단 (로컬은 그대로, 다음에 다시)
         sum.errors.push({ noteId: id, error: e?.message || String(e) });
@@ -488,10 +492,16 @@ export function createSync(env) {
     const folders = env.folders ? env.folders() : [];
     const dev = { format: 'flexnote-device', deviceId: env.deviceId, label: env.label || '', updatedAt: now(), heads: headsMap, folders };
     const devKey = await sha256(canonical({ ...dev, updatedAt: Math.floor(now() / (7 * DAY)) })); // 바뀐 것이 없어도 1주일에 한 번은 (살아 있는 기기로 보이게)
-    if ((await store.kvGet('syncDevKey')) !== devKey) { // 바뀐 것이 있을 때만 (드라이브에 쓸데없이 올리지 않게)
+    // 바뀐 것이 있을 때만, 그리고 head 만 바뀐 경우는 devGap(30분)에 한 번까지 (폴더 목록이 바뀌면 바로)
+    const foldersKey = await sha256(canonical(folders));
+    const devGap = env.minDeviceGapMs || 0;
+    const devDue = opts.force || !devGap || foldersKey !== (await store.kvGet('syncDevFolders')) || now() - ((await store.kvGet('syncDevAt')) || 0) >= devGap;
+    if (devDue && (await store.kvGet('syncDevKey')) !== devKey) {
       const bytes = enc.encode(JSON.stringify(dev));
       await writeVerified(devDir, env.deviceId + '.json', bytes, await sha256(bytes));
       await store.kvSet('syncDevKey', devKey);
+      await store.kvSet('syncDevFolders', foldersKey);
+      await store.kvSet('syncDevAt', now());
     }
     // 다른 기기 파일: 폴더 목록 합치기 · 내가 올린 revision 을 다른 기기가 받았는지 (= 클라우드 동기화 확인)
     const others = [];

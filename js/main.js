@@ -466,7 +466,7 @@ $('#docTitle').addEventListener('click', () => { if (state.doc) renameDoc(state.
 function showScreen(name) {
   state.screen = name;
   if (name === 'library') setTimeout(maybeAutoUpdate, 300); // 노트를 닫고 목록으로 오면 기다리던 새 버전 적용
-  if (name === 'library' && bk) setTimeout(backupSoon, 500); // 노트를 닫으면 바로 백업
+  if (name === 'library' && bk) setTimeout(() => backupSoon(true), 500); // 노트를 닫으면 바로 (10분 간격 무시)
   $('#library').hidden = name !== 'library';
   $('#editor').hidden = name !== 'editor';
   if (name === 'editor') { applyToolbarPos(); viewer.resize(true); updateGlassInset(); renderCanvasState(); }
@@ -5519,7 +5519,8 @@ async function renderBackupUi() {
       parts.push(`폴더 저장 완료 ${timeStr(b.last)} (다시 읽어 확인함)`);
       if (sy) {
         parts.push(sy.devices ? `클라우드: 다른 기기 ${sy.devices}대 중 받음 확인 ${sy.confirmed}/${sy.writtenNotes} 노트` : '클라우드: 다른 기기가 아직 없어 받음 확인 불가 (드라이브 업로드는 크롬북 "파일" 앱에서 확인)');
-        if (sy.pending) parts.push(`대기 중 ${sy.pending}개`);
+        if (sy.waiting) parts.push(`고치는 중이라 잠시 모아 두는 노트 ${sy.waiting}개 (10분마다·닫을 때 저장)`);
+        else if (sy.pending) parts.push(`대기 중 ${sy.pending}개`);
         if (sy.deferred) parts.push(`쓰는 중이라 닫은 뒤 받을 노트 ${sy.deferred}개`);
       }
       if (b.error) parts.push('⚠ ' + b.error);
@@ -5553,11 +5554,11 @@ const syncHooks = {
   },
 };
 let folderTombsCache = {};
-async function backupNow({ quiet = true } = {}) {
+async function backupNow({ quiet = true, force = false } = {}) {
   const m = await bkMod();
   if (!m.backup.dir) return null;
   folderTombsCache = (await store.kvGet('folderTombs')) || {};
-  const sum = await m.runBackup(syncHooks);
+  const sum = await m.runBackup(syncHooks, { force });
   if (sum) {
     if (sum.applied) { await loadFolders(); if (state.screen === 'library') renderLibrary(); renderTabs(); }
     const nConf = sum.conflicts.filter((c) => c.type !== 'meta').length;
@@ -5575,11 +5576,11 @@ async function backupNow({ quiet = true } = {}) {
   return sum;
 }
 /** 저장 중인 노트를 먼저 저장하고 동기화 (노트 닫을 때·화면을 떠날 때·몇 분마다·다시 온라인) */
-async function backupSoon() {
+async function backupSoon(force = false) {
   const m = await bkMod();
   if (!m.backup.dir || m.backup.perm !== 'granted') return;
   try { await state.doc?.flush(); } catch { /* */ }
-  backupNow();
+  backupNow({ force });
 }
 async function restoreBackup(pick) {
   const m = await bkMod();
@@ -5601,11 +5602,11 @@ async function restoreBackup(pick) {
 }
 $('#btnBackupDir').addEventListener('click', async () => {
   const m = await bkMod();
-  try { await m.chooseFolder(); toast(`동기화를 켰습니다: "${m.backup.dir.name}" 폴더`, { ms: 2500 }); await state.doc?.flush(); await backupNow({ quiet: false }); }
+  try { await m.chooseFolder(); toast(`동기화를 켰습니다: "${m.backup.dir.name}" 폴더`, { ms: 2500 }); await state.doc?.flush(); await backupNow({ quiet: false, force: true }); }
   catch (e) { if (e?.name !== 'AbortError') toast('폴더를 고를 수 없습니다: ' + (e?.message || e), { error: true }); }
   renderBackupUi();
 });
-$('#btnBackupNow').addEventListener('click', async () => { const m = await bkMod(); if (m.backup.perm !== 'granted') await m.regrant(); await state.doc?.flush(); backupNow({ quiet: false }); });
+$('#btnBackupNow').addEventListener('click', async () => { const m = await bkMod(); if (m.backup.perm !== 'granted') await m.regrant(); await state.doc?.flush(); backupNow({ quiet: false, force: true }); });
 $('#btnBackupRestore').addEventListener('click', () => restoreBackup(false));
 $('#btnEmptyRestore').addEventListener('click', () => restoreBackup(true));
 $('#btnBackupOff').addEventListener('click', async () => { if (!confirm('동기화를 끌까요? (폴더의 파일과 이 기기의 노트는 그대로 남습니다)')) return; const m = await bkMod(); await m.stopBackup(); renderBackupUi(); toast('동기화를 껐습니다'); });
