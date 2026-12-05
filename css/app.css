@@ -852,3 +852,6 @@ input[type=range] { accent-color: var(--accent); }
 .backup-bar[hidden] { display: none; }
 #btnEmptyRestore { margin-top: 14px; }
 #btnEmptyRestore[hidden] { display: none; }
+.lib-foot #btnTrash { margin-left: 10px; }
+#trashList .row b.tn, #historyList .row b { color: var(--text); font-size: 14px; }
+#trashList, #historyList { max-height: 55vh; overflow-y: auto; }

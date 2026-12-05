@@ -90,7 +90,7 @@
     </div>
   </div>
   <div id="backupBar" class="backup-bar" hidden><span></span><button type="button" class="btn sm primary"></button></div>
-  <footer class="lib-foot"><span id="storageLine" class="muted"></span></footer>
+  <footer class="lib-foot"><span id="storageLine" class="muted"></span><button type="button" class="btn sm" id="btnTrash" title="지운 노트 (30일 동안 보관)">휴지통</button></footer>
 </section>
 
 <!-- ───────────── 편집기 ───────────── -->
@@ -564,8 +564,8 @@
       <section>
         <h3>저장소</h3>
         <div class="row"><span id="storageInfo" class="muted">-</span><button type="button" class="btn sm" id="btnPersist">영구 저장 요청</button></div>
-        <div class="row"><span>자동 백업 (크롬북 폴더)<small>노트 전체(원본·필기·그림·녹음)를 고른 폴더에 노트마다 파일 하나로 저장해요. 바뀐 노트만 몇 분마다 다시 저장. 구글 드라이브 폴더를 고르면 다른 기기로도 옮겨져요. 브라우저 저장소가 지워져도 이 폴더에서 되살릴 수 있어요.</small><small id="backupStatus"></small></span></div>
-        <div class="row"><span></span><span class="btns"><button type="button" class="btn sm primary" id="btnBackupDir">폴더 고르기</button><button type="button" class="btn sm" id="btnBackupNow">지금 백업</button><button type="button" class="btn sm" id="btnBackupRestore">폴더에서 되살리기</button><button type="button" class="btn sm" id="btnBackupOff">끄기</button></span></div>
+        <div class="row"><span>자동 백업·동기화 (크롬북 폴더)<small>노트 전체(원본·필기·그림·녹음)를 고른 폴더에 저장해요. 고칠 때마다 덮어쓰지 않고 새 버전을 더해서 과거 버전이 남아요. 구글 드라이브 폴더를 고르면 여러 크롬북에서 같은 노트를 써도 합쳐지고, 같은 곳을 동시에 고치면 둘 다 남겨요. 브라우저 저장소가 지워져도 이 폴더에서 되살릴 수 있어요.</small><small id="backupStatus"></small></span></div>
+        <div class="row"><span></span><span class="btns"><button type="button" class="btn sm primary" id="btnBackupDir">폴더 고르기</button><button type="button" class="btn sm" id="btnBackupNow">지금 동기화</button><button type="button" class="btn sm" id="btnBackupRestore">폴더에서 되살리기</button><button type="button" class="btn sm" id="btnBackupOff">끄기</button></span></div>
         <div class="row"><span>필기 백업 (현재 문서)</span>
           <span class="btns"><button type="button" class="btn sm" id="btnBackupExport">백업 내보내기</button><button type="button" class="btn sm" id="btnBackupImport">백업 가져오기</button></span>
         </div>
@@ -716,6 +716,18 @@
 
 <div id="busy" class="busy" hidden><div class="busy-card"><div class="spinner"></div><span id="busyText">처리 중…</span></div></div>
 <div id="toast" class="toast" hidden></div>
+<dialog id="trashDlg" class="dlg small-dlg">
+  <form method="dialog" class="dlg-inner">
+    <header class="dlg-head"><h2>휴지통</h2><button class="icon-btn" value="close" title="닫기"><svg><use href="#i-close"/></svg></button></header>
+    <div class="dlg-body"><p class="muted small">지운 노트는 30일 동안 여기 남아요. 동기화 폴더를 쓰면 그 폴더에는 기간과 상관없이 과거 버전이 남아요.</p><div id="trashList"></div></div>
+  </form>
+</dialog>
+<dialog id="historyDlg" class="dlg small-dlg">
+  <form method="dialog" class="dlg-inner">
+    <header class="dlg-head"><h2>이전 버전 · <span id="historyName"></span></h2><button class="icon-btn" value="close" title="닫기"><svg><use href="#i-close"/></svg></button></header>
+    <div class="dlg-body"><p class="muted small">동기화 폴더에 남아 있는 저장 기록이에요. 꺼내면 새 노트로 만들어지고 지금 노트는 바뀌지 않아요.</p><div id="historyList"></div></div>
+  </form>
+</dialog>
 <div id="updateBar" class="update-bar" data-ui hidden><span>새 버전이 준비되었습니다</span><button class="btn sm primary">업데이트</button></div>
 <dialog id="hwpTableDlg" class="dlg small-dlg">
   <form method="dialog" class="dlg-inner" novalidate>

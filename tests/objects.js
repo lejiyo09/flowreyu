@@ -126,15 +126,22 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   check('backup includes image data', Object.values(bj.images || {}).length >= 2 && Object.values(bj.images)[0].data.startsWith('data:image/png'));
   await page.keyboard.press('Escape');
 
-  // 8) 문서 삭제 시 그림도 삭제
+  // 8) 문서 삭제: 먼저 휴지통 (그림도 남김) → 휴지통에서 비우면 그림도 삭제
   const docId = await page.evaluate(() => __flexnote.state.doc.id);
   await page.click('#btnBack');
   await page.waitForTimeout(500);
   await page.click('.doc-card .more');
   await page.click('.card-menu [data-a=del]');
   await page.waitForTimeout(800);
-  const left = await page.evaluate((id) => new Promise((res) => { const r = indexedDB.open('flexnote'); r.onsuccess = () => { const q = r.result.transaction('blobs').objectStore('blobs').index('byDoc').count(IDBKeyRange.only(id)); q.onsuccess = () => res(q.result); }; }), docId);
-  check('deleting the document deletes its images', left === 0, `left=${left}`);
+  const blobCount = () => page.evaluate((id) => new Promise((res) => { const r = indexedDB.open('flexnote'); r.onsuccess = () => { const q = r.result.transaction('blobs').objectStore('blobs').index('byDoc').count(IDBKeyRange.only(id)); q.onsuccess = () => res(q.result); }; }), docId);
+  const kept = await blobCount();
+  check('deleting a note moves it to trash and keeps its images', kept > 0, `kept=${kept}`);
+  await page.click('#btnTrash');
+  await page.locator('#trashList [data-x]').first().click();
+  await page.waitForTimeout(800);
+  const left = await blobCount();
+  await page.keyboard.press('Escape');
+  check('emptying it from the trash deletes its images', left === 0, `left=${left}`);
 
   console.log(results.join('\n'));
   const errs = logs.filter((l) => /pageerror|\[error\]/.test(l));

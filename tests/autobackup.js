@@ -1,5 +1,5 @@
-// 자동 백업(크롬북 폴더): 폴더를 고르면 노트마다 .flexnote 파일 · 바뀐 노트만 다시 · 이름 바꾸면 옛 파일 정리 ·
-// 브라우저 저장소가 통째로 지워져도 빈 목록의 "백업 폴더에서 되살리기"로 원본·필기·그림·Word 본문·폴더까지 복구
+// 자동 백업·동기화(크롬북 폴더, 1.6.0 이후 revision 방식): 폴더를 고르면 노트마다 불변 revision · 바뀐 노트만 새 revision ·
+// 이름을 바꿔도 지우거나 덮어쓰지 않음 · 브라우저 저장소가 통째로 지워져도 빈 목록의 "백업 폴더에서 되살리기"로 원본·필기·그림·Word 본문까지 복구
 // (테스트에서는 폴더 고르기 창 대신 브라우저 전용 폴더(OPFS)를 그 폴더로 씀)
 const h = require('./harness');
 const results = [];
@@ -16,7 +16,8 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
     const root = await navigator.storage.getDirectory();
     const dir = await root.getDirectoryHandle('flexnote-backup-test', { create: true });
     const out = {};
-    for await (const [n, hd] of dir.entries()) out[n] = (await hd.getFile()).lastModified;
+    const walk = async (d, pre) => { for await (const [n, hd] of d.entries()) { if (hd.kind === 'directory') await walk(hd, pre + n + '/'); else out[pre + n] = (await hd.getFile()).lastModified; } };
+    await walk(dir, '');
     return out;
   });
   await page.goto(url);
@@ -53,25 +54,27 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.click('#btnBackupDir');
   await page.waitForTimeout(2500);
   let files = await listDir();
-  const notes = Object.keys(files).filter((n) => n.endsWith('.flexnote'));
-  check('choosing a folder backs up every note (one file each) + folder list', notes.length === 2 && Object.keys(files).some((n) => n.startsWith('_FlexNote')), JSON.stringify(Object.keys(files)));
-  check('status shows the folder and last backup time', /폴더: flexnote-backup-test/.test(await page.textContent('#backupStatus')) && /마지막 백업/.test(await page.textContent('#backupStatus')), await page.textContent('#backupStatus'));
-  // 바뀐 것 없으면 다시 쓰지 않음
+  const revs = (id) => Object.keys(files).filter((n) => n.startsWith(`FlexNote-sync/revs/${id}/`));
+  const docIds = await E(async () => (await __flexnote.store.listDocs()).map((d) => d.id));
+  check('choosing a folder writes one revision per note (+ objects, device file), no .flexnote overwrite', docIds.every((id) => revs(id).length === 1) && Object.keys(files).some((n) => n.startsWith('FlexNote-sync/objects/')) && Object.keys(files).some((n) => n.startsWith('FlexNote-sync/devices/')) && !Object.keys(files).some((n) => n.endsWith('.flexnote')), JSON.stringify(Object.keys(files)));
+  check('status shows folder write and cloud state separately', /폴더 저장 완료/.test(await page.textContent('#backupStatus')) && /클라우드/.test(await page.textContent('#backupStatus')), await page.textContent('#backupStatus'));
+  // 바뀐 것 없으면 아무것도 쓰지 않음
   await page.waitForTimeout(1100);
   await page.click('#btnBackupNow');
   await page.waitForTimeout(1500);
   const files2 = await listDir();
-  check('unchanged notes are not rewritten', notes.every((n) => files2[n] === files[n]));
+  check('unchanged notes: no new revision, nothing rewritten', Object.keys(files2).length === Object.keys(files).length && Object.keys(files).every((n) => files2[n] === files[n]));
   await page.keyboard.press('Escape');
 
-  // 이름 바꾸면 옛 파일 정리
+  // 이름을 바꾸면 새 revision 이 더해지고, 지난 revision 은 그대로 남음
   const pdfId = await E(async () => (await __flexnote.store.listDocs()).find((d) => d.name === 'sample').id);
   await E((id) => __flexnote.store.patchDoc(id, { name: '이름바뀐노트', updated: Date.now() }), pdfId);
   await page.click('#btnLibSettings');
   await page.click('#btnBackupNow');
   await page.waitForTimeout(1500);
+  const before1 = revs(pdfId);
   files = await listDir();
-  check('renamed note: new file written, old one removed', Object.keys(files).some((n) => n.includes(`[${pdfId}]`) && (n.startsWith('이름바뀐노트 [') || n.startsWith('note ['))) && !Object.keys(files).some((n) => n.startsWith('sample [')), JSON.stringify(Object.keys(files))); // 한글 이름을 못 쓰는 폴더면 note [id]
+  check('rename adds a new revision; the old one is kept (past version)', revs(pdfId).length === 2 && before1.every((n) => files[n] === files2[n]), JSON.stringify(revs(pdfId)));
   await page.keyboard.press('Escape');
 
   // 저장소가 통째로 지워짐 (브라우저가 공간 부족으로 지운 상황 흉내)

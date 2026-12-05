@@ -63,9 +63,10 @@ async function store(names, mode = 'readonly') {
   return db.transaction(names, mode);
 }
 
-export async function listDocs() {
+/** 노트 목록. 휴지통(trashed)은 빼고 (includeTrashed 면 포함) */
+export async function listDocs(includeTrashed = false) {
   const tx = await store('docs');
-  const all = await req2p(tx.objectStore('docs').getAll());
+  const all = (await req2p(tx.objectStore('docs').getAll())).filter((d) => includeTrashed || !d.trashed);
   return all.sort((a, b) => (b.opened || b.updated || 0) - (a.opened || a.updated || 0));
 }
 
@@ -103,7 +104,7 @@ export async function putFile(id, blob, docPatch) {
   tx.objectStore('files').put({ id, data: blob });
   const ds = tx.objectStore('docs');
   const cur = await req2p(ds.get(id));
-  if (cur) ds.put({ ...cur, ...(docPatch || {}), updated: Date.now() });
+  if (cur) ds.put({ ...cur, ...(docPatch || {}), updated: Date.now(), fileRev: (cur.fileRev || 0) + 1 }); // fileRev: 원본이 바뀐 횟수 (동기화가 원본 해시를 다시 계산할 때만)
   return tx2p(tx);
 }
 
@@ -168,7 +169,7 @@ export async function replaceDocStructure(docId, blob, records, docPatch) {
   for (const r of records) if (r.items.length) ps.put({ docId, page: r.page, items: r.items, rev: r.rev, saved: t, v: 1 });
   const ds = tx.objectStore('docs');
   const cur = await req2p(ds.get(docId));
-  if (cur) ds.put({ ...cur, ...docPatch, updated: t });
+  if (cur) ds.put({ ...cur, ...docPatch, updated: t, fileRev: (cur.fileRev || 0) + 1 });
   return tx2p(tx);
 }
 
@@ -254,6 +255,36 @@ export async function writeWholeDoc({ meta, file, pages, blobs }) {
   for (const b of blobs) tx.objectStore('blobs').put({ ...b, docId: meta.id });
   return tx2p(tx);
 }
+
+/**
+ * 동기화로 받은 노트 내용을 통째로 반영 (한 트랜잭션). file 이 없으면 원본은 그대로, blobs 는 새로 받은 것만(있던 첨부는 지우지 않음).
+ * replacePages: 그 노트의 필기 레코드를 모두 받은 것으로 바꿈
+ */
+export async function replaceWholeDoc(id, { meta, file, pages, blobs, replacePages }) {
+  const tx = await store(['docs', 'files', 'pages', 'blobs'], 'readwrite');
+  if (meta) tx.objectStore('docs').put({ ...meta, id });
+  if (file) tx.objectStore('files').put({ id, data: file });
+  if (replacePages) {
+    const ps = tx.objectStore('pages');
+    const keys = await req2p(ps.index('byDoc').getAllKeys(IDBKeyRange.only(id)));
+    for (const k of keys) ps.delete(k);
+    const t = Date.now();
+    for (const p of pages || []) if (p.items?.length) ps.put({ docId: id, page: p.page, items: p.items, rev: p.rev || 0, saved: t, v: 1, ...(p.block ? { block: true } : {}) });
+  }
+  for (const b of blobs || []) tx.objectStore('blobs').put({ ...b, docId: id });
+  return tx2p(tx);
+}
+
+/** 휴지통으로 (실제 데이터는 남김). 동기화되면 다른 기기에서도 휴지통으로 */
+export async function trashDoc(id) { return patchDoc(id, { trashed: Date.now() }); }
+export async function untrashDoc(id) {
+  const tx = await store('docs', 'readwrite');
+  const s = tx.objectStore('docs');
+  const cur = await req2p(s.get(id));
+  if (cur) { const { trashed, ...rest } = cur; s.put({ ...rest, updated: Date.now() }); }
+  return tx2p(tx);
+}
+export async function listTrash() { return (await listDocs(true)).filter((d) => d.trashed).sort((a, b) => b.trashed - a.trashed); }
 
 export async function deleteDoc(id) {
   const tx = await store(['docs', 'files', 'pages', 'kv', 'blobs'], 'readwrite');

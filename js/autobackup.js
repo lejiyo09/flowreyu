@@ -1,4 +1,7 @@
-// 자동 백업: 사용자가 고른 폴더(크롬북의 내 파일·구글 드라이브 폴더 등)에 노트마다 파일 하나(.flexnote)로 저장.
+// 자동 백업·동기화: 사용자가 고른 폴더(크롬북의 내 파일·구글 드라이브 폴더 등). 실제 동기화는 js/sync.js (revision 기반).
+// 이 파일: 폴더 핸들 보관·권한, 기기 id, 예전 방식(1.6.0) .flexnote 파일 읽기(되살리기 전용).
+// ── 아래는 예전 방식 설명 (형식 호환을 위해 남김) ──
+// 예전: 노트마다 파일 하나(.flexnote)로 저장.
 // - 노트 전체: 메타(이름·폴더·쪽 설정 …)·원본(PDF·Word 본문·한글 원본)·필기 레코드·첨부(그림·녹음)
 // - 바뀐 노트만 다시 씀 (마지막 백업 때의 상태 표식과 비교). 이름을 바꾸면 옛 이름의 파일은 지움 (같은 노트 id)
 // - 지운 노트의 백업 파일은 남겨 둠 (실수로 지웠을 때 되살릴 수 있게)
@@ -19,7 +22,7 @@ export const supported = () => typeof window !== 'undefined' && 'showDirectoryPi
 
 export async function initBackup() {
   try {
-    backup.dir = (await store.kvGet(KV_DIR)) || null;
+    backup.dir = (typeof window !== 'undefined' && window.__flexnoteTestDir) || (await store.kvGet(KV_DIR)) || null; // __flexnoteTestDir: 시험용 폴더
     backup.last = (await store.kvGet(KV_LAST)) || 0;
     backup.perm = backup.dir ? await backup.dir.queryPermission({ mode: 'readwrite' }) : 'none';
   } catch { backup.perm = backup.dir ? 'prompt' : 'none'; }
@@ -29,7 +32,7 @@ export async function initBackup() {
 /** 폴더 고르기 (사용자 클릭 안에서) */
 export async function chooseFolder() {
   const dir = await window.showDirectoryPicker({ id: 'flexnote-backup', mode: 'readwrite', startIn: 'documents' });
-  await store.kvSet(KV_DIR, dir);
+  try { await store.kvSet(KV_DIR, dir); } catch { /* 저장할 수 없는 핸들(시험용) */ }
   await store.kvSet(KV_STAMPS, {}); // 새 폴더: 전부 다시
   backup.dir = dir;
   backup.perm = 'granted';
@@ -94,52 +97,49 @@ async function stampOf(meta) {
   return [meta.updated || 0, meta.name, meta.folder || '', meta.pageCount || 0, n, meta.viewMode ? 1 : 0].join('|');
 }
 
-/**
- * 바뀐 노트를 폴더에 저장. 권한이 없으면 아무것도 안 함 (state 만 갱신).
- * opts.force: 전부 다시. opts.extra: 같이 쓸 파일 {이름: 문자열} (폴더 목록 등)
- * → 이번에 쓴 노트 수
- */
-export async function runBackup({ force = false, extra = null } = {}) {
-  if (!backup.dir || backup.busy) return 0;
-  try { backup.perm = await backup.dir.queryPermission({ mode: 'readwrite' }); } catch { backup.perm = 'prompt'; }
-  if (backup.perm !== 'granted') return 0;
-  backup.busy = true;
-  let wrote = 0;
-  try {
-    const stamps = force ? {} : (await store.kvGet(KV_STAMPS)) || {};
-    // 폴더에 있는 백업 파일: 노트 id → 파일 이름들 (이름이 바뀐 노트의 옛 파일 정리용)
-    const existing = new Map();
-    for await (const [name, h] of backup.dir.entries()) {
-      if (h.kind !== 'file') continue;
-      const id = idOfName(name);
-      if (id) { if (!existing.has(id)) existing.set(id, []); existing.get(id).push(name); }
-    }
-    const docs = await store.listDocs();
-    for (const meta of docs) {
-      const name = fileNameOf(meta);
-      const st = await stampOf(meta);
-      const has = existing.get(meta.id) || [];
-      if (!force && stamps[meta.id] === st && (has.includes(name) || has.includes(asciiNameOf(meta)))) continue;
-      const bytes = await packNote(meta.id);
-      if (!bytes) continue;
-      const written = await writeFile(backup.dir, name, bytes, asciiNameOf(meta));
-      for (const old of has) if (old !== written) await backup.dir.removeEntry(old).catch(() => {});
-      stamps[meta.id] = st;
-      wrote++;
-    }
-    for (const [name, text] of Object.entries(extra || {})) await writeFile(backup.dir, name, text);
-    await store.kvSet(KV_STAMPS, stamps);
-    backup.last = Date.now();
-    backup.count = docs.length;
-    await store.kvSet(KV_LAST, backup.last);
-    backup.error = null;
-  } catch (e) {
-    backup.error = e?.message || String(e);
-    if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') backup.perm = 'prompt';
-    if (e?.name === 'NotFoundError') backup.error = '백업 폴더를 찾을 수 없습니다 (지워졌거나 옮겨짐)';
-  } finally { backup.busy = false; }
-  return wrote;
+/** 이 기기 id (동기화 revision 에 기록). 저장소에 보관 — 다시 로그인해도 같음 */
+export async function deviceId() {
+  let id = await store.kvGet('deviceId');
+  if (!id) { id = 'dev-' + crypto.randomUUID(); await store.kvSet('deviceId', id); }
+  return id;
 }
+
+/**
+ * 동기화 한 번 (js/sync.js). 권한이 없거나 폴더가 끊기면 로컬은 그대로 두고 대기 (다음에 다시).
+ * hooks: {isOpen(id), folders(), addFolders(list)} → 요약 (backup.sync 에도 보관)
+ * 예전 방식(.flexnote 덮어쓰기)은 더 이상 쓰지 않음 — 기존 .flexnote 파일은 지우지도 고치지도 않고 되살리기에서 읽기만
+ */
+export async function runBackup(hooks = {}) {
+  if (!backup.dir || backup.busy) return null;
+  try { backup.perm = await backup.dir.queryPermission({ mode: 'readwrite' }); } catch { backup.perm = 'prompt'; }
+  if (backup.perm !== 'granted') { backup.state = 'paused'; return null; }
+  backup.busy = true;
+  try {
+    const { createSync } = await import('./sync.js');
+    const eng = createSync({
+      store, dir: backup.dir, deviceId: await deviceId(),
+      label: (navigator.userAgentData?.platform || navigator.platform || '') + ' ' + new Date().toLocaleDateString('ko-KR'),
+      isOpen: hooks.isOpen, folders: hooks.folders, addFolders: hooks.addFolders,
+    });
+    const sum = await eng.run();
+    backup.sync = sum;
+    backup.last = sum.at;
+    backup.count = (await store.listDocs()).length;
+    await store.kvSet(KV_LAST, backup.last);
+    backup.error = sum.errors.length ? `${sum.errors.length}개 노트를 이번에 동기화하지 못함 (${sum.errors[0].error})` : null;
+    backup.state = 'ok';
+    return sum;
+  } catch (e) {
+    backup.error = e?.name === 'NotFoundError' ? '폴더에 연결할 수 없음 (드라이브 오프라인이거나 폴더가 옮겨짐) — 로컬 노트는 그대로, 연결되면 이어서' : (e?.message || String(e));
+    backup.state = 'offline';
+    if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') { backup.perm = 'prompt'; backup.state = 'paused'; }
+    return null;
+  } finally { backup.busy = false; }
+}
+
+/** 과거 버전 목록·꺼내기 (동기화 폴더의 revision) */
+export async function noteHistory(id) { const { createSync } = await import('./sync.js'); return createSync({ store, dir: backup.dir, deviceId: await deviceId() }).history(id); }
+export async function restoreRevision(id, revId) { const { createSync } = await import('./sync.js'); return createSync({ store, dir: backup.dir, deviceId: await deviceId() }).restoreRevision(id, revId); }
 
 /**
  * 폴더의 백업에서 이 기기에 없는 노트를 되살림 (있는 노트는 건드리지 않음).
@@ -148,7 +148,9 @@ export async function runBackup({ force = false, extra = null } = {}) {
 export async function restoreFromFolder(dir = backup.dir) {
   if (!dir) throw new Error('백업 폴더가 없습니다');
   if ((await dir.queryPermission({ mode: 'read' })) !== 'granted' && (await dir.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('폴더를 읽을 권한이 없습니다');
-  const have = new Set((await store.listDocs()).map((d) => d.id));
+  const have = new Set((await store.listDocs(true)).map((d) => d.id));
+  for (const id of Object.keys((await store.kvGet('syncTombs')) || {})) have.add(id); // 영구 삭제한 노트는 다시 들이지 않음
+  try { const revs = await (await dir.getDirectoryHandle('FlexNote-sync')).getDirectoryHandle('revs'); for await (const [n, h] of revs.entries()) if (h.kind === 'directory') have.add(n); } catch { /* 동기화 폴더 없음 */ } // revision 이 있으면 그쪽이 정답 (동기화가 받음)
   let added = 0, skipped = 0, failed = 0, folders = null;
   for await (const [name, h] of dir.entries()) {
     if (h.kind !== 'file') continue;

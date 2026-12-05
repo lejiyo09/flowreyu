@@ -352,6 +352,7 @@ async function folderAction(a, f) {
     for (const x of folders) if (x.parent === f.id) x.parent = up;
     folders = folders.filter((x) => x.id !== f.id);
     await saveFolders();
+    await store.kvSet('folderTombs', { ...((await store.kvGet('folderTombs')) || {}), [f.id]: Date.now() }); // 다른 기기 목록에서 되살아나지 않게
     toast('폴더를 삭제했습니다');
     renderLibrary();
   }
@@ -403,10 +404,10 @@ function cardMenu(at, d) {
   const m = document.createElement('div');
   m.className = 'card-menu';
   m.dataset.ui = '';
-  m.innerHTML = '<button data-a="open">열기</button><button data-a="rename">이름 바꾸기</button><button data-a="move">폴더로 이동</button><button data-a="dup">사본 만들기</button><button data-a="del" class="danger">삭제</button>';
+  m.innerHTML = '<button data-a="open">열기</button><button data-a="rename">이름 바꾸기</button><button data-a="move">폴더로 이동</button><button data-a="dup">사본 만들기</button><button data-a="history">이전 버전</button><button data-a="del" class="danger">휴지통으로</button>';
   document.body.appendChild(m);
   m.style.left = clamp(at.x, 8, innerWidth - 170) + 'px';
-  m.style.top = clamp(at.y, 8, innerHeight - 190) + 'px';
+  m.style.top = clamp(at.y, 8, innerHeight - 230) + 'px';
   const close = () => { m.remove(); document.removeEventListener('pointerdown', outside, true); };
   const outside = (ev) => { if (!m.contains(ev.target)) close(); };
   setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
@@ -451,11 +452,12 @@ async function cardAction(a, d) {
     } catch (err) { busy(null); toast('사본 만들기 실패: ' + store.describeError(err), { error: true }); }
     renderLibrary();
   } else if (a === 'del') {
-    if (!confirm(`"${d.name}"을(를) 삭제할까요?\nPDF와 모든 필기가 삭제되며 되돌릴 수 없습니다.`)) return;
-    try { await store.deleteDoc(d.id); dropTab(d.id); toast('삭제했습니다'); }
+    // 바로 지우지 않고 휴지통으로 (30일 뒤 이 기기에서만 비움 · 동기화 폴더의 과거 버전은 계속 남음)
+    if (!confirm(`"${d.name}"을(를) 휴지통으로 옮길까요?\n휴지통에서 언제든 되살릴 수 있고, 30일이 지나면 이 기기에서 비워집니다.`)) return;
+    try { await store.trashDoc(d.id); dropTab(d.id); toast('휴지통으로 옮겼습니다'); backupSoon(); }
     catch (err) { toast('삭제 실패: ' + store.describeError(err), { error: true }); }
     renderLibrary();
-  }
+  } else if (a === 'history') openHistory(d);
 }
 
 // 편집기 위쪽 제목을 탭해도 이름 바꾸기
@@ -5504,32 +5506,75 @@ const bkMod = async () => (bk ||= await import('./autobackup.js'));
 const timeStr = (t) => new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 async function renderBackupUi() {
   const m = await bkMod();
-  const b = m.backup, sup = m.supported();
+  const b = m.backup, sup = m.supported(), sy = b.sync;
   const st = $('#backupStatus');
   if (!sup) st.textContent = '이 브라우저는 폴더에 직접 저장할 수 없어요 (크롬·크롬북에서 쓸 수 있음)';
   else if (!b.dir) st.textContent = '꺼짐 · "폴더 고르기"로 켜세요';
-  else st.textContent = `폴더: ${b.dir.name} · ` + (b.perm !== 'granted' ? '권한을 다시 허용해야 해요 ("지금 백업"을 누르세요)' : b.error ? `오류: ${b.error}` : b.last ? `마지막 백업 ${timeStr(b.last)}` : '아직 백업 전');
+  else {
+    // 폴더 쓰기(이 기기에서 확인함)와 클라우드 동기화(다른 기기가 받았는지)를 나눠 표시
+    const parts = [`폴더: ${b.dir.name}`];
+    if (b.perm !== 'granted') parts.push('권한을 다시 허용해야 해요 ("지금 동기화"를 누르세요)');
+    else if (b.state === 'offline') parts.push('⚠ ' + (b.error || '폴더에 연결할 수 없음'));
+    else if (b.last) {
+      parts.push(`폴더 저장 완료 ${timeStr(b.last)} (다시 읽어 확인함)`);
+      if (sy) {
+        parts.push(sy.devices ? `클라우드: 다른 기기 ${sy.devices}대 중 받음 확인 ${sy.confirmed}/${sy.writtenNotes} 노트` : '클라우드: 다른 기기가 아직 없어 받음 확인 불가 (드라이브 업로드는 크롬북 "파일" 앱에서 확인)');
+        if (sy.pending) parts.push(`대기 중 ${sy.pending}개`);
+        if (sy.deferred) parts.push(`쓰는 중이라 닫은 뒤 받을 노트 ${sy.deferred}개`);
+      }
+      if (b.error) parts.push('⚠ ' + b.error);
+    } else parts.push('아직 동기화 전');
+    st.textContent = parts.join(' · ');
+  }
   $('#btnBackupDir').textContent = b.dir ? '폴더 바꾸기' : '폴더 고르기';
   for (const id of ['#btnBackupDir', '#btnBackupRestore']) $(id).disabled = !sup;
   $('#btnBackupNow').disabled = !b.dir; $('#btnBackupOff').disabled = !b.dir;
-  // 노트 목록: 권한이 풀려 멈췄으면 알림 줄
   const bar = $('#backupBar');
   if (b.dir && b.perm !== 'granted') {
     bar.hidden = false;
-    bar.querySelector('span').textContent = `자동 백업이 멈췄어요 (폴더 "${b.dir.name}" 권한을 다시 허용해야 함)`;
+    bar.querySelector('span').textContent = `동기화가 멈췄어요 (폴더 "${b.dir.name}" 권한을 다시 허용해야 함 · 그동안의 변경은 이 기기에 그대로 있어요)`;
     bar.querySelector('button').textContent = '다시 켜기';
   } else bar.hidden = true;
   $('#btnEmptyRestore').hidden = !sup;
 }
-async function backupNow({ force = false, quiet = true } = {}) {
+const syncHooks = {
+  isOpen: (id) => state.doc?.id === id,
+  folders: () => folders.concat(Object.keys(folderTombsCache).map((id) => ({ id, deleted: true }))),
+  addFolders: async (list) => {
+    let changed = false;
+    for (const f of list) {
+      if (!f?.id) continue;
+      if (f.deleted) { // 다른 기기에서 지운 폴더: 안의 노트는 위로 옮겨진 채 동기화됨
+        if (!folderTombsCache[f.id]) { folderTombsCache[f.id] = Date.now(); changed = true; }
+        if (folders.some((x) => x.id === f.id)) { folders = folders.filter((x) => x.id !== f.id); changed = true; }
+      } else if (!folderTombsCache[f.id] && !folders.some((x) => x.id === f.id) && typeof f.name === 'string') { folders.push({ id: f.id, name: f.name, parent: f.parent || null }); changed = true; }
+    }
+    if (changed) { await saveFolders(); await store.kvSet('folderTombs', folderTombsCache); }
+  },
+};
+let folderTombsCache = {};
+async function backupNow({ quiet = true } = {}) {
   const m = await bkMod();
-  if (!m.backup.dir) return 0;
-  const n = await m.runBackup({ force, extra: { [m.FOLDERS_FILE]: JSON.stringify(folders) } });
-  if (!quiet) toast(m.backup.error ? '백업 실패: ' + m.backup.error : m.backup.perm !== 'granted' ? '폴더 권한이 없어 백업하지 못했습니다' : `백업했습니다 (바뀐 노트 ${n}개 · 전체 ${m.backup.count}개)`, { error: !!m.backup.error || m.backup.perm !== 'granted', ms: 3000 });
+  if (!m.backup.dir) return null;
+  folderTombsCache = (await store.kvGet('folderTombs')) || {};
+  const sum = await m.runBackup(syncHooks);
+  if (sum) {
+    if (sum.applied) { await loadFolders(); if (state.screen === 'library') renderLibrary(); renderTabs(); }
+    const nConf = sum.conflicts.filter((c) => c.type !== 'meta').length;
+    if (nConf || sum.copies) {
+      const log = ((await store.kvGet('syncConflictLog')) || []).concat(sum.conflicts.map((c) => ({ ...c, at: sum.at }))).slice(-200);
+      await store.kvSet('syncConflictLog', log);
+      toast(`동시 수정 ${nConf}건을 합쳤어요 — 같은 곳을 양쪽에서 고친 것은 둘 다 남겼어요` + (sum.copies ? ` · 원본이 서로 달라진 ${sum.copies}개는 "충돌 사본" 노트로 보존` : ''), { ms: 6000 });
+    }
+  }
+  if (!quiet) {
+    const b = m.backup;
+    toast(b.perm !== 'granted' ? '폴더 권한이 없어 동기화하지 못했습니다 (변경은 이 기기에 그대로)' : b.state === 'offline' ? '폴더에 연결할 수 없어요 — 변경은 이 기기에 보관하고 연결되면 이어서 올려요' : sum ? `동기화했습니다 (올림 ${sum.written} · 받음 ${sum.applied}${sum.pending ? ` · 대기 ${sum.pending}` : ''})` : '동기화 실패', { error: !sum, ms: 3500 });
+  }
   renderBackupUi();
-  return n;
+  return sum;
 }
-/** 저장 중인 노트를 먼저 저장하고 백업 (노트 닫을 때·화면을 떠날 때·몇 분마다) */
+/** 저장 중인 노트를 먼저 저장하고 동기화 (노트 닫을 때·화면을 떠날 때·몇 분마다·다시 온라인) */
 async function backupSoon() {
   const m = await bkMod();
   if (!m.backup.dir || m.backup.perm !== 'granted') return;
@@ -5540,32 +5585,90 @@ async function restoreBackup(pick) {
   const m = await bkMod();
   try {
     let dir = m.backup.dir;
-    if (pick || !dir) dir = await window.showDirectoryPicker({ id: 'flexnote-backup', mode: 'read' });
+    if (pick || !dir) dir = await window.showDirectoryPicker({ id: 'flexnote-backup', mode: 'readwrite' });
     busy('백업에서 노트 되살리는 중…');
+    // 1) 예전 방식(.flexnote) 파일: 이 기기에 없고 동기화 기록도 없는 노트만
     const r = await m.restoreFromFolder(dir);
-    if (r.folders) { const have = new Set(folders.map((f) => f.id)); for (const f of r.folders) if (f && f.id && !have.has(f.id)) folders.push(f); await saveFolders(); }
+    if (r.folders) syncHooks.addFolders(r.folders);
+    // 2) 동기화 폴더(revision): 이 폴더를 동기화 폴더로 쓰면서 받음
+    if (!m.backup.dir) { try { await store.kvSet('backupDir', dir); } catch { /* */ } m.backup.dir = dir; m.backup.perm = 'granted'; }
+    const sum = m.backup.dir === dir ? await backupNow() : null;
     busy(null);
-    toast(r.added ? `노트 ${r.added}개를 되살렸습니다` + (r.skipped ? ` (이미 있는 ${r.skipped}개는 그대로)` : '') + (r.failed ? ` · 읽지 못한 파일 ${r.failed}개` : '') : r.skipped ? '이 기기에 없는 노트가 없습니다 (모두 이미 있음)' : '이 폴더에 FlexNote 백업 파일이 없습니다', { ms: 4000, error: !r.added && !r.skipped });
+    const got = r.added + (sum?.applied || 0);
+    toast(got ? `노트 ${got}개를 되살렸습니다` + (r.failed ? ` · 읽지 못한 파일 ${r.failed}개` : '') : '이 기기에 없는 노트가 없습니다 (모두 이미 있음)', { ms: 4000 });
     renderLibrary();
   } catch (e) { busy(null); if (e?.name !== 'AbortError') toast('되살리기 실패: ' + (e?.message || e), { error: true }); }
 }
 $('#btnBackupDir').addEventListener('click', async () => {
   const m = await bkMod();
-  try { await m.chooseFolder(); toast(`자동 백업을 켰습니다: "${m.backup.dir.name}" 폴더`, { ms: 2500 }); await backupNow({ force: true, quiet: false }); }
+  try { await m.chooseFolder(); toast(`동기화를 켰습니다: "${m.backup.dir.name}" 폴더`, { ms: 2500 }); await state.doc?.flush(); await backupNow({ quiet: false }); }
   catch (e) { if (e?.name !== 'AbortError') toast('폴더를 고를 수 없습니다: ' + (e?.message || e), { error: true }); }
   renderBackupUi();
 });
 $('#btnBackupNow').addEventListener('click', async () => { const m = await bkMod(); if (m.backup.perm !== 'granted') await m.regrant(); await state.doc?.flush(); backupNow({ quiet: false }); });
 $('#btnBackupRestore').addEventListener('click', () => restoreBackup(false));
 $('#btnEmptyRestore').addEventListener('click', () => restoreBackup(true));
-$('#btnBackupOff').addEventListener('click', async () => { if (!confirm('자동 백업을 끌까요? (폴더에 있는 백업 파일은 그대로 남습니다)')) return; const m = await bkMod(); await m.stopBackup(); renderBackupUi(); toast('자동 백업을 껐습니다'); });
-$('#backupBar button').addEventListener('click', async () => { const m = await bkMod(); if (await m.regrant()) { toast('자동 백업을 다시 켰습니다'); backupNow(); } renderBackupUi(); });
+$('#btnBackupOff').addEventListener('click', async () => { if (!confirm('동기화를 끌까요? (폴더의 파일과 이 기기의 노트는 그대로 남습니다)')) return; const m = await bkMod(); await m.stopBackup(); renderBackupUi(); toast('동기화를 껐습니다'); });
+$('#backupBar button').addEventListener('click', async () => { const m = await bkMod(); if (await m.regrant()) { toast('동기화를 다시 켰습니다'); backupNow(); } renderBackupUi(); });
+
+// ── 휴지통: 지운 노트는 30일 동안 이 기기에 남김 (동기화 폴더의 revision 은 기간과 상관없이 남음) ──
+const TRASH_DAYS = 30;
+async function purgeTrash() {
+  const old = (await store.listTrash().catch(() => [])).filter((d) => d.trashed < Date.now() - TRASH_DAYS * 864e5);
+  for (const d of old) await permanentDelete(d.id);
+}
+async function permanentDelete(id) {
+  await store.kvSet('syncTombs', { ...((await store.kvGet('syncTombs')) || {}), [id]: Date.now() }); // 동기화가 다시 들이지 않게 (다른 기기가 고치면 되살림)
+  await store.deleteDoc(id);
+}
+async function openTrash() {
+  const dlg = $('#trashDlg'), list = $('#trashList');
+  const items = await store.listTrash();
+  list.innerHTML = items.length ? '' : '<p class="muted">휴지통이 비어 있어요.</p>';
+  for (const d of items) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const left = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - d.trashed) / 864e5));
+    row.innerHTML = `<span><b class="tn"></b><small>${new Date(d.trashed).toLocaleString('ko-KR')}에 지움 · ${left}일 뒤 이 기기에서 비움</small></span><span class="btns"><button type="button" class="btn sm primary" data-r>되살리기</button><button type="button" class="btn sm danger" data-x>지금 비우기</button></span>`;
+    row.querySelector('.tn').textContent = d.name;
+    row.querySelector('[data-r]').onclick = async () => { await store.untrashDoc(d.id); toast(`"${d.name}"을(를) 되살렸습니다`); backupSoon(); openTrash(); renderLibrary(); };
+    row.querySelector('[data-x]').onclick = async () => { if (!confirm(`"${d.name}"을(를) 이 기기에서 완전히 지울까요?\n동기화 폴더를 쓰고 있으면 그 폴더의 과거 버전에는 남습니다.`)) return; await permanentDelete(d.id); openTrash(); renderLibrary(); };
+    list.appendChild(row);
+  }
+  if (!dlg.open) dlg.showModal();
+}
+$('#btnTrash').addEventListener('click', openTrash);
+
+// ── 이전 버전 (동기화 폴더의 revision) ──
+async function openHistory(d) {
+  const m = await bkMod();
+  if (!m.backup.dir || m.backup.perm !== 'granted') { toast('이전 버전은 동기화 폴더를 켜야 볼 수 있어요 (설정 → 저장소)', { ms: 3500 }); return; }
+  const dlg = $('#historyDlg'), list = $('#historyList');
+  $('#historyName').textContent = d.name;
+  list.innerHTML = '<p class="muted">불러오는 중…</p>';
+  if (!dlg.open) dlg.showModal();
+  try {
+    const revs = await m.noteHistory(d.id);
+    const me = await m.deviceId();
+    list.innerHTML = revs.length ? '' : '<p class="muted">아직 저장된 버전이 없어요.</p>';
+    for (const r of revs) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = `<span>${new Date(r.updatedAt).toLocaleString('ko-KR')}<small>${r.deleted ? '휴지통으로 옮김' : r.parents.length > 1 ? '동시 수정 합침' : '저장'} · ${r.deviceId === me ? '이 기기' : '다른 기기'} · ${r.revisionId.slice(0, 8)}</small></span>${r.deleted ? '' : '<button type="button" class="btn sm">이 버전 꺼내기</button>'}`;
+      row.querySelector('button')?.addEventListener('click', async () => { busy('이전 버전 꺼내는 중…'); try { await m.restoreRevision(d.id, r.revisionId); toast('그 버전을 새 노트로 꺼냈습니다 (지금 노트는 그대로)'); renderLibrary(); } catch (e) { toast('꺼내기 실패: ' + (e?.message || e), { error: true }); } busy(null); });
+      list.appendChild(row);
+    }
+  } catch (e) { list.innerHTML = ''; toast('이전 버전을 읽을 수 없습니다: ' + (e?.message || e), { error: true }); }
+}
+
 async function initAutoBackup() {
   const m = await bkMod();
   await m.initBackup();
   renderBackupUi();
+  purgeTrash().catch(() => {});
   setInterval(backupSoon, 3 * 60 * 1000); // 몇 분마다 (바뀐 노트만)
   document.addEventListener('visibilitychange', () => { if (document.hidden) backupSoon(); });
+  addEventListener('online', () => backupSoon()); // 다시 연결되면 대기 중인 변경 올리기
   backupSoon();
 }
 

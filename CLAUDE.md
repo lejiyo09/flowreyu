@@ -11,3 +11,4 @@
 - 보조 버튼은 pointerType 과 무관하게 buttons&2 / button=2 / contextmenu 를 모두 받는다 (크롬이 펜→마우스 우클릭으로 바꿔 보내는 경우 포함). 펜 상태 꼬임 복구 로직(호버·window up·stale·touchend 0개)은 tests/spen.js 로 검증.
 - 펜은 다음 획에도 같은 pointerId 를 쓴다: 지연 정리 코드는 id 가 아니라 획 객체로 비교할 것.
 - S Pen 보조 버튼은 실제 기기 로그(설정 → 입력 디버그 로그)로 검증 전까지 미확정.
+- 동기화(js/sync.js): 폴더의 revision·object 파일은 불변 — 덮어쓰거나 지우는 코드 금지. 노트 삭제는 휴지통(meta.trashed)·tombstone. 병합 규칙 수정 시 `node tests/sync-sim.mjs`(여러 기기 시뮬레이션)와 tests/sync-e2e.js 로 검증.
