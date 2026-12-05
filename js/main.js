@@ -425,6 +425,7 @@ async function renameDoc(id, cur) {
   if (!name || !name.trim() || name.trim() === cur) return null;
   const n = name.trim().slice(0, 120);
   await store.patchDoc(id, { name: n });
+  syncAfterEdit();
   if (state.doc?.id === id) { state.doc.meta.name = n; $('#docTitle').textContent = n; updatePageTitle(); }
   const tab = tabs.find((t) => t.id === id);
   if (tab) { tab.name = n; saveTabs(); renderTabs(); }
@@ -440,6 +441,7 @@ async function cardAction(a, d) {
     const dest = await pickFolder(`"${d.name}"을(를) 어느 폴더로 옮길까요?`);
     if (dest === undefined) return;
     await store.patchDoc(d.id, { folder: dest });
+    syncAfterEdit();
     toast(`"${d.name}" → ${dest ? folderById(dest).name : '홈'}`);
     renderLibrary();
   }
@@ -987,6 +989,7 @@ async function saveHwp(h = hwp, flush = false) {
   if (!h?.session) return true;
   while (h.saving) await h.saving.catch(() => {});
   if (!h.dirty) return !h.error;
+  syncAfterEdit();
   h.dirty = false;
   const job = (async () => {
     const { bytes, format } = await h.session.save({ flush });
@@ -1367,6 +1370,7 @@ function typingPages(n) {
 }
 
 function typingChanged() {
+  syncAfterEdit();
   if (!typing) return;
   typing.dirty = true;
   if (!$('#searchBar').hidden && $('#searchInput').value) searchSoon(); // 찾기 중 글이 바뀌면 결과 다시 (보던 자리 유지)
@@ -2296,6 +2300,7 @@ function wireDoc(doc) {
     if (!(appended && viewer.appendItem(page, appended))) viewer.requestInk();
     if (appended?.gif) syncGifs();
     thumbs.markInk(page);
+    syncAfterEdit();
   });
   doc.on('history', () => updateHistoryButtons());
   doc.on('save', () => renderSaveState());
@@ -5519,7 +5524,7 @@ async function renderBackupUi() {
       parts.push(`폴더 저장 완료 ${timeStr(b.last)} (다시 읽어 확인함)`);
       if (sy) {
         parts.push(sy.devices ? `클라우드: 다른 기기 ${sy.devices}대 중 받음 확인 ${sy.confirmed}/${sy.writtenNotes} 노트` : '클라우드: 다른 기기가 아직 없어 받음 확인 불가 (드라이브 업로드는 크롬북 "파일" 앱에서 확인)');
-        if (sy.waiting) parts.push(`고치는 중이라 잠시 모아 두는 노트 ${sy.waiting}개 (10분마다·닫을 때 저장)`);
+        if (sy.waiting) parts.push(`고치는 중인 노트 ${sy.waiting}개 (1분 동안 더 고치지 않으면·닫으면 올림)`);
         else if (sy.pending) parts.push(`대기 중 ${sy.pending}개`);
         if (sy.deferred) parts.push(`쓰는 중이라 닫은 뒤 받을 노트 ${sy.deferred}개`);
       }
@@ -5554,11 +5559,11 @@ const syncHooks = {
   },
 };
 let folderTombsCache = {};
-async function backupNow({ quiet = true, force = false } = {}) {
+async function backupNow({ quiet = true, force = false, forceDevice = false } = {}) {
   const m = await bkMod();
   if (!m.backup.dir) return null;
   folderTombsCache = (await store.kvGet('folderTombs')) || {};
-  const sum = await m.runBackup(syncHooks, { force });
+  const sum = await m.runBackup(syncHooks, { force, forceDevice });
   if (sum) {
     if (sum.applied) { await loadFolders(); if (state.screen === 'library') renderLibrary(); renderTabs(); }
     const nConf = sum.conflicts.filter((c) => c.type !== 'meta').length;
@@ -5576,6 +5581,13 @@ async function backupNow({ quiet = true, force = false } = {}) {
   return sum;
 }
 /** 저장 중인 노트를 먼저 저장하고 동기화 (노트 닫을 때·화면을 떠날 때·몇 분마다·다시 온라인) */
+/** 고친 뒤 1분 동안 더 고치지 않으면 그때 한 번 올림 (수정이 없으면 아무것도 안 올림) */
+let editSettleTimer = 0;
+function syncAfterEdit() {
+  if (!bk) return;
+  clearTimeout(editSettleTimer);
+  editSettleTimer = setTimeout(() => backupSoon(true), 61 * 1000);
+}
 async function backupSoon(force = false) {
   const m = await bkMod();
   if (!m.backup.dir || m.backup.perm !== 'granted') return;
@@ -5602,11 +5614,11 @@ async function restoreBackup(pick) {
 }
 $('#btnBackupDir').addEventListener('click', async () => {
   const m = await bkMod();
-  try { await m.chooseFolder(); toast(`동기화를 켰습니다: "${m.backup.dir.name}" 폴더`, { ms: 2500 }); await state.doc?.flush(); await backupNow({ quiet: false, force: true }); }
+  try { await m.chooseFolder(); toast(`동기화를 켰습니다: "${m.backup.dir.name}" 폴더`, { ms: 2500 }); await state.doc?.flush(); await backupNow({ quiet: false, force: true, forceDevice: true }); }
   catch (e) { if (e?.name !== 'AbortError') toast('폴더를 고를 수 없습니다: ' + (e?.message || e), { error: true }); }
   renderBackupUi();
 });
-$('#btnBackupNow').addEventListener('click', async () => { const m = await bkMod(); if (m.backup.perm !== 'granted') await m.regrant(); await state.doc?.flush(); backupNow({ quiet: false, force: true }); });
+$('#btnBackupNow').addEventListener('click', async () => { const m = await bkMod(); if (m.backup.perm !== 'granted') await m.regrant(); await state.doc?.flush(); backupNow({ quiet: false, force: true, forceDevice: true }); });
 $('#btnBackupRestore').addEventListener('click', () => restoreBackup(false));
 $('#btnEmptyRestore').addEventListener('click', () => restoreBackup(true));
 $('#btnBackupOff').addEventListener('click', async () => { if (!confirm('동기화를 끌까요? (폴더의 파일과 이 기기의 노트는 그대로 남습니다)')) return; const m = await bkMod(); await m.stopBackup(); renderBackupUi(); toast('동기화를 껐습니다'); });

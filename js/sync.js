@@ -417,7 +417,9 @@ export function createSync(env) {
     }
     if (hs.length === 1 && hs[0] === base) { // 상대는 그대로
       if (localHash === null || localHash === baseHash) { st.stamp = stamp; if (localHash) st.localHash = localHash; return; }
-      // 고치는 중에는 너무 잘게 올리지 않음: 같은 노트는 minGap 안에 한 번만 (노트를 닫거나 "지금 동기화"면 force)
+      // 고치는 중이면 올리지 않음: 마지막 수정 뒤 minQuietMs 동안 더 고치지 않았을 때 한 번 (노트를 닫거나 "지금 동기화"면 force)
+      const quiet = env.minQuietMs || 0;
+      if (quiet && !opts.force && meta && (meta.updated || 0) > now() - quiet) { sum.waiting++; return; }
       const gap = env.minRevisionGapMs || 0;
       if (gap && !opts.force && st.lastWriteAt && now() - st.lastWriteAt < gap) { sum.waiting++; return; }
       await loadSnap();
@@ -495,7 +497,7 @@ export function createSync(env) {
     // 바뀐 것이 있을 때만, 그리고 head 만 바뀐 경우는 devGap(30분)에 한 번까지 (폴더 목록이 바뀌면 바로)
     const foldersKey = await sha256(canonical(folders));
     const devGap = env.minDeviceGapMs || 0;
-    const devDue = opts.force || !devGap || foldersKey !== (await store.kvGet('syncDevFolders')) || now() - ((await store.kvGet('syncDevAt')) || 0) >= devGap;
+    const devDue = opts.forceDevice || !devGap || foldersKey !== (await store.kvGet('syncDevFolders')) || now() - ((await store.kvGet('syncDevAt')) || 0) >= devGap;
     if (devDue && (await store.kvGet('syncDevKey')) !== devKey) {
       const bytes = enc.encode(JSON.stringify(dev));
       await writeVerified(devDir, env.deviceId + '.json', bytes, await sha256(bytes));

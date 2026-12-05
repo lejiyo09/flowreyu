@@ -279,21 +279,24 @@ check('each device writes only its own device file', [A, B].every((d) => [...(d.
   driveSync(A, B); await B.sync(); driveSync(A, B);
 }
 
-// ───────── 고치는 중에는 10분에 한 번까지 (자동 동기화) · 닫거나 "지금 동기화"는 바로 ─────────
+// ───────── 수정이 있을 때만: 고치는 중에는 올리지 않고, 1분 동안 더 안 고치면 한 번 · 닫거나 "지금 동기화"는 바로 ─────────
 {
-  const gapEngine = (force) => createSync({ store: A.store, dir: A.dir, now: clock, deviceId: 'dev-A', uuid: () => crypto.randomUUID(), isOpen: () => false, folders: () => A.folders, minRevisionGapMs: 10 * 60 * 1000, minDeviceGapMs: 30 * 60 * 1000 }).run({ force });
+  const eng = (opts = {}) => createSync({ store: A.store, dir: A.dir, now: clock, deviceId: 'dev-A', uuid: () => crypto.randomUUID(), isOpen: () => false, folders: () => A.folders, minQuietMs: 60 * 1000, minDeviceGapMs: 30 * 60 * 1000 }).run(opts);
   const n0 = revFiles(A, 'n1').length;
   const devFile = () => A.dir.ch.get('FlexNote-sync').ch.get('devices').ch.get('dev-A.json');
   const devW0 = devFile().mtime;
-  let r = { written: 0 };
-  for (let i = 0; i < 6; i++) { A.store.setItems('n1', 0, [...A.store.items('n1', 0), stroke('busy' + i, 800 + i)]); SHIFT += 60 * 1000; const x = await gapEngine(false); r.written += x.written; }
-  check('while editing, automatic syncs within 10 minutes write no new version (changes kept locally)', r.written === 0 && revFiles(A, 'n1').length === n0 && devFile().mtime === devW0, String(r.written));
-  SHIFT += 5 * 60 * 1000;
-  const r2 = await gapEngine(false);
-  check('after 10 minutes the accumulated edits become one version', r2.written === 1 && revFiles(A, 'n1').length === n0 + 1);
-  A.store.setItems('n1', 0, [...A.store.items('n1', 0), stroke('closing', 900)]);
-  const r3 = await gapEngine(true);
-  check('closing the note / "지금 동기화" saves right away', r3.written === 1 && revFiles(A, 'n1').some((v) => v.content?.pages.some((p) => p.items.some((i) => i.id === 'closing'))));
+  const edit = (k) => { A.store.setItems('n1', 0, [...A.store.items('n1', 0), stroke('busy' + k, 800 + k)]); A.store.docs.get('n1').updated = clock(); };
+  let w = 0;
+  for (let i = 0; i < 8; i++) { edit(i); SHIFT += 20 * 1000; w += (await eng()).written; } // 20초마다 계속 고치는 중 · 자동 동기화
+  check('while editing (each edit within a minute of the last), nothing is uploaded', w === 0 && revFiles(A, 'n1').length === n0 && devFile().mtime === devW0, String(w));
+  SHIFT += 61 * 1000; // 1분 동안 안 고침
+  const r2 = await eng({ force: true }); // 앱: 마지막 수정 61초 뒤 한 번
+  check('one minute after the last edit, all of it becomes exactly one version', r2.written === 1 && revFiles(A, 'n1').length === n0 + 1);
+  for (let i = 0; i < 5; i++) { SHIFT += 10 * 60 * 1000; w += (await eng()).written; }
+  check('no edits → nothing uploaded, however long the app stays open', (await eng()).written === 0 && revFiles(A, 'n1').length === n0 + 1);
+  edit(99);
+  const r3 = await eng({ force: true }); // 노트 닫기
+  check('closing the note uploads right away', r3.written === 1);
   driveSync(A, B); await B.sync(); driveSync(A, B);
 }
 

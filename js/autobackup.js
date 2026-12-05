@@ -120,7 +120,7 @@ export async function runBackup(hooks = {}, opts = {}) {
       store, dir: backup.dir, deviceId: await deviceId(),
       label: (navigator.userAgentData?.platform || navigator.platform || '') + ' ' + new Date().toLocaleDateString('ko-KR'),
       isOpen: hooks.isOpen, folders: hooks.folders, addFolders: hooks.addFolders,
-      minRevisionGapMs: 10 * 60 * 1000, // 고치는 중인 노트는 10분에 한 번까지 새 버전 (닫거나 "지금 동기화"면 바로)
+      minQuietMs: 60 * 1000, // 고치는 중에는 올리지 않고, 1분 동안 더 고치지 않으면 그때 한 번 (닫거나 "지금 동기화"면 바로)
       minDeviceGapMs: 30 * 60 * 1000, // 기기 파일은 30분에 한 번까지
     });
     const sum = await eng.run(opts);
