@@ -464,6 +464,7 @@ $('#docTitle').addEventListener('click', () => { if (state.doc) renameDoc(state.
 function showScreen(name) {
   state.screen = name;
   if (name === 'library') setTimeout(maybeAutoUpdate, 300); // 노트를 닫고 목록으로 오면 기다리던 새 버전 적용
+  if (name === 'library' && bk) setTimeout(backupSoon, 500); // 노트를 닫으면 바로 백업
   $('#library').hidden = name !== 'library';
   $('#editor').hidden = name !== 'editor';
   if (name === 'editor') { applyToolbarPos(); viewer.resize(true); updateGlassInset(); renderCanvasState(); }
@@ -5353,6 +5354,7 @@ const dlg = $('#settingsDlg');
 function openSettings() {
   syncSettingsForm();
   refreshStorageInfo();
+  renderBackupUi();
   $('#aboutLine').textContent = `FlexNote ${APP_VERSION} · PDF.js ${pdfjsLib.version} · ${window.isSecureContext ? '보안 컨텍스트' : '비보안(http) 컨텍스트: 일부 기능 제한'}`;
   $('#btnBackupExport').disabled = $('#btnBackupImport').disabled = !state.doc;
   dlg.showModal();
@@ -5496,6 +5498,77 @@ settings.on('change', ({ path }) => {
   if (path === 'toolbar' || path === '*') applyToolbarPos();
 });
 
+// ── 자동 백업 (크롬북 폴더) — js/autobackup.js ──
+let bk = null; // 모듈 (처음 쓸 때 읽음)
+const bkMod = async () => (bk ||= await import('./autobackup.js'));
+const timeStr = (t) => new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+async function renderBackupUi() {
+  const m = await bkMod();
+  const b = m.backup, sup = m.supported();
+  const st = $('#backupStatus');
+  if (!sup) st.textContent = '이 브라우저는 폴더에 직접 저장할 수 없어요 (크롬·크롬북에서 쓸 수 있음)';
+  else if (!b.dir) st.textContent = '꺼짐 · "폴더 고르기"로 켜세요';
+  else st.textContent = `폴더: ${b.dir.name} · ` + (b.perm !== 'granted' ? '권한을 다시 허용해야 해요 ("지금 백업"을 누르세요)' : b.error ? `오류: ${b.error}` : b.last ? `마지막 백업 ${timeStr(b.last)}` : '아직 백업 전');
+  $('#btnBackupDir').textContent = b.dir ? '폴더 바꾸기' : '폴더 고르기';
+  for (const id of ['#btnBackupDir', '#btnBackupRestore']) $(id).disabled = !sup;
+  $('#btnBackupNow').disabled = !b.dir; $('#btnBackupOff').disabled = !b.dir;
+  // 노트 목록: 권한이 풀려 멈췄으면 알림 줄
+  const bar = $('#backupBar');
+  if (b.dir && b.perm !== 'granted') {
+    bar.hidden = false;
+    bar.querySelector('span').textContent = `자동 백업이 멈췄어요 (폴더 "${b.dir.name}" 권한을 다시 허용해야 함)`;
+    bar.querySelector('button').textContent = '다시 켜기';
+  } else bar.hidden = true;
+  $('#btnEmptyRestore').hidden = !sup;
+}
+async function backupNow({ force = false, quiet = true } = {}) {
+  const m = await bkMod();
+  if (!m.backup.dir) return 0;
+  const n = await m.runBackup({ force, extra: { [m.FOLDERS_FILE]: JSON.stringify(folders) } });
+  if (!quiet) toast(m.backup.error ? '백업 실패: ' + m.backup.error : m.backup.perm !== 'granted' ? '폴더 권한이 없어 백업하지 못했습니다' : `백업했습니다 (바뀐 노트 ${n}개 · 전체 ${m.backup.count}개)`, { error: !!m.backup.error || m.backup.perm !== 'granted', ms: 3000 });
+  renderBackupUi();
+  return n;
+}
+/** 저장 중인 노트를 먼저 저장하고 백업 (노트 닫을 때·화면을 떠날 때·몇 분마다) */
+async function backupSoon() {
+  const m = await bkMod();
+  if (!m.backup.dir || m.backup.perm !== 'granted') return;
+  try { await state.doc?.flush(); } catch { /* */ }
+  backupNow();
+}
+async function restoreBackup(pick) {
+  const m = await bkMod();
+  try {
+    let dir = m.backup.dir;
+    if (pick || !dir) dir = await window.showDirectoryPicker({ id: 'flexnote-backup', mode: 'read' });
+    busy('백업에서 노트 되살리는 중…');
+    const r = await m.restoreFromFolder(dir);
+    if (r.folders) { const have = new Set(folders.map((f) => f.id)); for (const f of r.folders) if (f && f.id && !have.has(f.id)) folders.push(f); await saveFolders(); }
+    busy(null);
+    toast(r.added ? `노트 ${r.added}개를 되살렸습니다` + (r.skipped ? ` (이미 있는 ${r.skipped}개는 그대로)` : '') + (r.failed ? ` · 읽지 못한 파일 ${r.failed}개` : '') : r.skipped ? '이 기기에 없는 노트가 없습니다 (모두 이미 있음)' : '이 폴더에 FlexNote 백업 파일이 없습니다', { ms: 4000, error: !r.added && !r.skipped });
+    renderLibrary();
+  } catch (e) { busy(null); if (e?.name !== 'AbortError') toast('되살리기 실패: ' + (e?.message || e), { error: true }); }
+}
+$('#btnBackupDir').addEventListener('click', async () => {
+  const m = await bkMod();
+  try { await m.chooseFolder(); toast(`자동 백업을 켰습니다: "${m.backup.dir.name}" 폴더`, { ms: 2500 }); await backupNow({ force: true, quiet: false }); }
+  catch (e) { if (e?.name !== 'AbortError') toast('폴더를 고를 수 없습니다: ' + (e?.message || e), { error: true }); }
+  renderBackupUi();
+});
+$('#btnBackupNow').addEventListener('click', async () => { const m = await bkMod(); if (m.backup.perm !== 'granted') await m.regrant(); await state.doc?.flush(); backupNow({ quiet: false }); });
+$('#btnBackupRestore').addEventListener('click', () => restoreBackup(false));
+$('#btnEmptyRestore').addEventListener('click', () => restoreBackup(true));
+$('#btnBackupOff').addEventListener('click', async () => { if (!confirm('자동 백업을 끌까요? (폴더에 있는 백업 파일은 그대로 남습니다)')) return; const m = await bkMod(); await m.stopBackup(); renderBackupUi(); toast('자동 백업을 껐습니다'); });
+$('#backupBar button').addEventListener('click', async () => { const m = await bkMod(); if (await m.regrant()) { toast('자동 백업을 다시 켰습니다'); backupNow(); } renderBackupUi(); });
+async function initAutoBackup() {
+  const m = await bkMod();
+  await m.initBackup();
+  renderBackupUi();
+  setInterval(backupSoon, 3 * 60 * 1000); // 몇 분마다 (바뀐 노트만)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) backupSoon(); });
+  backupSoon();
+}
+
 // ───────────────────────────── 시작 ─────────────────────────────
 
 async function boot() {
@@ -5522,6 +5595,7 @@ async function boot() {
   const last = await store.kvGet('lastDoc').catch(() => null);
   if (last && (await store.getDoc(last).catch(() => null))) await openDoc(last);
   else { showScreen('library'); renderLibrary(); }
+  initAutoBackup().catch((e) => console.warn('자동 백업 준비 실패', e));
 
 }
 

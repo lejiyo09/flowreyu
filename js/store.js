@@ -228,6 +228,33 @@ export async function duplicateDoc(id, newId, name, newBlobId) {
   return newId;
 }
 
+/** 노트 하나를 통째로 읽기 (자동 백업): 메타·원본·필기 레코드·첨부(그림·녹음 등)를 한 트랜잭션에서 */
+export async function readWholeDoc(id) {
+  const tx = await store(['docs', 'files', 'pages', 'blobs']);
+  const meta = await req2p(tx.objectStore('docs').get(id));
+  if (!meta) return null;
+  const file = await req2p(tx.objectStore('files').get(id));
+  const pages = await req2p(tx.objectStore('pages').index('byDoc').getAll(IDBKeyRange.only(id)));
+  const blobs = await req2p(tx.objectStore('blobs').index('byDoc').getAll(IDBKeyRange.only(id)));
+  return { meta, file: file ? file.data : null, pages, blobs };
+}
+
+/** 첨부 개수만 (자동 백업: 바뀐 노트 찾기) */
+export async function countBlobs(docId) {
+  const tx = await store('blobs');
+  return req2p(tx.objectStore('blobs').index('byDoc').count(IDBKeyRange.only(docId)));
+}
+
+/** 백업에서 노트 하나를 통째로 되살리기 (한 트랜잭션: 중간에 실패하면 아무것도 남지 않음) */
+export async function writeWholeDoc({ meta, file, pages, blobs }) {
+  const tx = await store(['docs', 'files', 'pages', 'blobs'], 'readwrite');
+  tx.objectStore('docs').put(meta);
+  if (file) tx.objectStore('files').put({ id: meta.id, data: file });
+  for (const p of pages) tx.objectStore('pages').put({ ...p, docId: meta.id });
+  for (const b of blobs) tx.objectStore('blobs').put({ ...b, docId: meta.id });
+  return tx2p(tx);
+}
+
 export async function deleteDoc(id) {
   const tx = await store(['docs', 'files', 'pages', 'kv', 'blobs'], 'readwrite');
   const bkeys = await req2p(tx.objectStore('blobs').index('byDoc').getAllKeys(IDBKeyRange.only(id)));

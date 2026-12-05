@@ -86,8 +86,10 @@
       <svg><use href="#i-file"/></svg>
       <p>PDF를 열거나 새 노트를 만들어 시작하세요.</p>
       <p class="muted">PDF 파일을 이 화면으로 끌어다 놓아도 됩니다.</p>
+      <button type="button" class="btn" id="btnEmptyRestore" hidden>백업 폴더에서 노트 되살리기</button>
     </div>
   </div>
+  <div id="backupBar" class="backup-bar" hidden><span></span><button type="button" class="btn sm primary"></button></div>
   <footer class="lib-foot"><span id="storageLine" class="muted"></span></footer>
 </section>
 
@@ -562,6 +564,8 @@
       <section>
         <h3>저장소</h3>
         <div class="row"><span id="storageInfo" class="muted">-</span><button type="button" class="btn sm" id="btnPersist">영구 저장 요청</button></div>
+        <div class="row"><span>자동 백업 (크롬북 폴더)<small>노트 전체(원본·필기·그림·녹음)를 고른 폴더에 노트마다 파일 하나로 저장해요. 바뀐 노트만 몇 분마다 다시 저장. 구글 드라이브 폴더를 고르면 다른 기기로도 옮겨져요. 브라우저 저장소가 지워져도 이 폴더에서 되살릴 수 있어요.</small><small id="backupStatus"></small></span></div>
+        <div class="row"><span></span><span class="btns"><button type="button" class="btn sm primary" id="btnBackupDir">폴더 고르기</button><button type="button" class="btn sm" id="btnBackupNow">지금 백업</button><button type="button" class="btn sm" id="btnBackupRestore">폴더에서 되살리기</button><button type="button" class="btn sm" id="btnBackupOff">끄기</button></span></div>
         <div class="row"><span>필기 백업 (현재 문서)</span>
           <span class="btns"><button type="button" class="btn sm" id="btnBackupExport">백업 내보내기</button><button type="button" class="btn sm" id="btnBackupImport">백업 가져오기</button></span>
         </div>

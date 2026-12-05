@@ -846,3 +846,9 @@ input[type=range] { accent-color: var(--accent); }
 
 /* 옛한글 입력 단추 */
 #fbOld.on { background: var(--accent-soft); color: var(--accent); }
+
+/* 자동 백업: 노트 목록 알림 줄 */
+.backup-bar { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 8px 14px; background: var(--accent-soft); color: var(--text); font-size: 13px; }
+.backup-bar[hidden] { display: none; }
+#btnEmptyRestore { margin-top: 14px; }
+#btnEmptyRestore[hidden] { display: none; }
