@@ -1,5 +1,6 @@
 # FlexNote 작업 지침
 
+- **버전(js/main.js APP_VERSION) = (큰 업그레이드).(기능 추가).(버그 수정).** main 에 올릴 때마다 반드시 올린다: 기능을 넣었으면 가운데 +1(끝은 0), 버그만 고쳤으면 끝 +1, 구조가 크게 바뀌면 앞 +1. 사용자에게 알릴 때 새 버전 번호를 함께 말한다.
 - 태블릿(S Pen) PDF 필기 웹앱. 빌드 없음: HTML/CSS/ES 모듈 그대로 배포 (GitHub Pages: main 브랜치 루트).
 - **파일을 추가·수정하면 `node tools/gen-sw.js` 실행** (오프라인 사전 캐시 목록·버전 갱신. 안 하면 사용자 기기가 옛 코드를 계속 씀). `npm test` 가 `--check` 로 검사한다.
 - 실행: `node server.js` → http://localhost:8080 (file:// 불가)

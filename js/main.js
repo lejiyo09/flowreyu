@@ -22,7 +22,7 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '2.0.0';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
@@ -282,7 +282,7 @@ async function renderLibrary() {
     grid.appendChild(card);
   }
   const info = await store.storageInfo();
-  $('#storageLine').textContent = `저장소 사용량 ${formatBytes(info.usage)} / ${formatBytes(info.quota)}` +
+  $('#storageLine').textContent = `FlexNote ${APP_VERSION} · 저장소 사용량 ${formatBytes(info.usage)} / ${formatBytes(info.quota)}` +
     (info.persisted === true ? ' · 영구 저장 허용됨' : info.persisted === false ? ' · 영구 저장 미허용(브라우저가 공간 부족 시 삭제할 수 있음)' : '');
 }
 
