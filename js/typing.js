@@ -406,6 +406,47 @@ const Tab = Node.create({
 });
 
 /** 표 서식: 표 배치(가운데·너비)는 style, 칸은 배경·세로 정렬·테두리/안쪽 여백(cstyle) — 가져온 DOCX 모양 유지 */
+/**
+ * 표 칸을 눌렀는데 커서가 다른 칸에 가는 것 바로잡기: 합쳐진(여러 줄·칸) 칸의 빈 곳을 누르면 브라우저가 "그 높이에서 가장 가까운 글줄"을 고르는데
+ * 그게 옆 칸일 수 있음. 누른 칸(td)과 커서 칸이 다르면 누른 칸 안으로 — 글줄보다 위를 눌렀으면 처음, 아니면 끝.
+ * → 고친 위치(그대로면 null)
+ */
+export function posInClickedCell(view, td, y, pos) {
+  if (!td || !view.dom.contains(td)) return null;
+  let inner;
+  try { inner = view.posAtDOM(td, 0); } catch { return null; }
+  const doc = view.state.doc, $c = doc.resolve(Math.min(inner, doc.content.size));
+  let d = $c.depth;
+  while (d > 0 && !/^table(Cell|Header)$/.test($c.node(d).type.name)) d--;
+  if (!d) return null;
+  const start = $c.start(d), end = $c.end(d);
+  if (pos != null && pos >= start && pos <= end) return null; // 이미 그 칸 안
+  const first = TextSelection.findFrom(doc.resolve(start), 1, true)?.head ?? start;
+  const last = TextSelection.findFrom(doc.resolve(end), -1, true)?.head ?? first;
+  try { const r = view.coordsAtPos(first); if (y < r.top) return first; } catch { /* */ }
+  return last;
+}
+const CellClick = Extension.create({
+  name: 'cellClick',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: new PluginKey('cellClick'),
+      props: {
+        handleClick(view, pos, event) {
+          const td = event.target?.closest?.('td, th');
+          // 비교는 지금 커서로 (pos 는 맞아도 브라우저가 마우스를 누를 때 이미 옆 칸 글줄에 커서를 놓았을 수 있음)
+          const sel = view.state.selection;
+          if (!sel.empty) return false; // 끌어서 고른 것은 그대로
+          const fixed = posInClickedCell(view, td, event.clientY, sel.head);
+          if (fixed == null) return false;
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, fixed)).scrollIntoView());
+          return true;
+        },
+      },
+    })];
+  },
+});
+
 const TableFormat = Extension.create({
   name: 'tableFormat',
   addGlobalAttributes() {
@@ -554,7 +595,7 @@ export function createEditor(host, o) {
         inlineOptions: { onClick: (node, pos) => o.onMathEdit?.(node, pos, 'inline') },
         blockOptions: { onClick: (node, pos) => o.onMathEdit?.(node, pos, 'block') },
       }),
-      PageBreak, ParagraphFormat, Tab, TableFormat, SelectKeys, SearchHighlight, MaskColors,
+      PageBreak, ParagraphFormat, Tab, TableFormat, CellClick, SelectKeys, SearchHighlight, MaskColors,
       Extension.create({ name: 'pagination', addProseMirrorPlugins: () => [paginationPlugin(() => g, (n) => o.onPages?.(n))] }),
     ],
     // data-gramm 등: Grammarly 같은 확장이 붙지 않게 — 문서가 확대·이동(CSS 변환)되므로 확장이 그리는 밑줄이 엉뚱한 곳에 뜸

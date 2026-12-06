@@ -22,7 +22,7 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.7.3';
+const APP_VERSION = '1.7.4';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
@@ -1460,10 +1460,14 @@ async function flushTyping() {
 /** 손가락 탭 → 그 자리에 커서 (글자 위 링크면 열기) */
 function typingTap(sx, sy) {
   const ed = typing.ed.editor;
-  const hit = ed.view.posAtCoords({ left: sx + viewer.rect.left, top: sy + viewer.rect.top });
+  const cx = sx + viewer.rect.left, cy = sy + viewer.rect.top;
+  const hit = ed.view.posAtCoords({ left: cx, top: cy });
   if (!hit) { ed.chain().focus('end', { scrollIntoView: false }).run(); return; }
-  ed.chain().focus(undefined, { scrollIntoView: false }).setTextSelection(hit.pos).run();
-  const link = ed.state.doc.resolve(hit.pos).marks().find((m) => m.type.name === 'link');
+  // 표의 합쳐진 칸 빈 곳을 누르면 옆 칸 글줄이 잡힐 수 있음 → 누른 칸 안으로
+  const td = document.elementFromPoint(cx, cy)?.closest?.('.typing-doc td, .typing-doc th');
+  const pos = typingMod.posInClickedCell(ed.view, td, cy, hit.pos) ?? hit.pos;
+  ed.chain().focus(undefined, { scrollIntoView: false }).setTextSelection(pos).run();
+  const link = ed.state.doc.resolve(pos).marks().find((m) => m.type.name === 'link');
   if (link?.attrs.href) followTarget({ url: link.attrs.href });
 }
 

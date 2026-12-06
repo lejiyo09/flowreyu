@@ -62,6 +62,31 @@ const check = (name, ok, info = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  ${
   await page.keyboard.press('Control+z'); await page.waitForTimeout(300);
   check('one undo brings both merges back', (await rowCells())[1] === 2, JSON.stringify(await rowCells()));
 
+  // ── 합쳐진 칸의 빈 곳을 눌러도 그 칸에 커서 (예전: 옆 칸 글줄에 커서가 감) ──
+  {
+    await page.keyboard.press('Control+End'); await page.keyboard.press('Enter');
+    await E(() => document.querySelector('.typing-doc').editor.chain().focus('end').insertTable({ rows: 4, cols: 3, withHeaderRow: false }).run());
+    await page.waitForTimeout(400);
+    const tcells = () => page.$$eval('.typing-doc table', (ts) => [...ts[ts.length - 1].querySelectorAll('td')].map((e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, l: r.left, t: r.top, w: r.width, h: r.height }; }));
+    const merge = async (a, b) => { const t = await tcells(); await page.mouse.move(t[a].x, t[a].y); await page.mouse.down(); await page.mouse.move(t[b].x, t[b].y, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200); await page.click('#fmtBar [data-fb=merge]'); await page.waitForTimeout(300); };
+    await merge(0, 3);   // 왼쪽 열 위 두 칸 (세로)
+    await merge(1, 2);   // 첫 줄 오른쪽 두 칸 (가로)
+    let t = await tcells();
+    const last = t.length; await merge(last - 5, last - 1); // 아래 2x2 (마지막 두 줄의 오른쪽 두 칸)
+    t = await tcells();
+    const bad = [];
+    for (let i = 0; i < t.length; i++) for (const fy of [0.5, 0.85]) {
+      const x = t[i].x, y = t[i].t + t[i].h * fy;
+      const check1 = async (how) => { const r = await E(([x, y]) => { const tbl = [...document.querySelectorAll('.typing-doc table')].pop(); const all = [...tbl.querySelectorAll('td')]; const hit = document.elementFromPoint(x, y)?.closest('td'); const ed = document.querySelector('.typing-doc').editor; let dom = ed.view.domAtPos(ed.state.selection.from).node; if (dom.nodeType !== 1) dom = dom.parentElement; return [all.indexOf(hit), all.indexOf(dom.closest('td')), hit?.colSpan + 'x' + hit?.rowSpan]; }, [x, y]); if (r[0] !== r[1]) bad.push(`${how} td${r[0]}(${r[2]})@${fy}→td${r[1]}`); };
+      await page.mouse.click(x, y); await page.waitForTimeout(120); await check1('mouse');
+      await h.pen(cdp, [[x, y, 0.5]]); await page.waitForTimeout(150); await check1('pen');
+      await h.touch(cdp, 'touchStart', [[x, y, 1]]); await h.touch(cdp, 'touchEnd', [[x, y, 1]]); await page.waitForTimeout(300); await check1('touch');
+    }
+    check('merged cells: tapping anywhere in a merged cell puts the caret in it (mouse, pen, finger)', !bad.length, bad.slice(0, 4).join(' | '));
+    await page.mouse.click(t[0].x, t[0].y); await page.keyboard.type('합친칸');
+    check('typing after the tap goes into the merged cell', await E(() => [...document.querySelectorAll('.typing-doc table')].pop().querySelector('td').textContent.includes('합친칸')));
+  }
+
   const errs = logs.filter((l) => l.startsWith('[pageerror]'));
   check('no page errors', !errs.length, errs.join('\n'));
   console.log(results.join('\n'));
