@@ -22,7 +22,7 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
@@ -1210,22 +1210,66 @@ $('#hwpBar').addEventListener('click', (e) => { const b = e.target.closest('butt
 $('#hbSize').addEventListener('change', (e) => { const v = parseFloat(e.target.value); if (v) hwpFormat('size', v); });
 $('#hbFont').addEventListener('change', (e) => { if (e.target.value) hwpFormat('font', e.target.value); });
 $('#hbColor').addEventListener('change', (e) => hwpFormat('color', e.target.value));
+/** 그림(Blob) → 한글 문서 커서 자리에. 한글 엔진은 PNG·JPEG 만 받으므로 다른 형식(GIF·WebP·SVG·BMP …)은 PNG 로 */
+async function hwpInsertImageBlob(blob, okMsg = '그림을 넣었습니다') {
+  if (!hwp?.session) return false;
+  let bytes = new Uint8Array(await blob.arrayBuffer());
+  const bmp = await createImageBitmap(blob);
+  const w = bmp.width, hgt = bmp.height;
+  if (!/png|jpe?g/i.test(blob.type)) {
+    const c = document.createElement('canvas'); c.width = w; c.height = hgt; c.getContext('2d').drawImage(bmp, 0, 0);
+    bytes = new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/png'))).arrayBuffer());
+  }
+  bmp.close?.();
+  return hwpDo(hwp.session.insertImageFresh(bytes, w, hgt), okMsg);
+}
+/** 외부 주소 그림 → Blob (사이트가 막으면 CORS 허용 그림 서버로 한 번 더, 그래도 안 되면 null) */
+async function fetchImageBlob(src) {
+  try { const r = await fetch(src, { mode: 'cors' }); if (r.ok) { const b = await r.blob(); if (b.type.startsWith('image/')) return b; } } catch { /* 막힘 */ }
+  try {
+    const im = await new Promise((res, rej) => { const x = new Image(); x.crossOrigin = 'anonymous'; x.onload = () => res(x); x.onerror = rej; x.src = src; });
+    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0);
+    return await new Promise((r) => c.toBlob(r, 'image/png'));
+  } catch { return null; }
+}
 $('#hwpImageInput').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f || !hwp?.session) return;
-  try {
-    let bytes = new Uint8Array(await f.arrayBuffer());
-    const bmp = await createImageBitmap(f);
-    const w = bmp.width, hgt = bmp.height;
-    if (!/png|jpe?g/i.test(f.type)) { // 다른 형식은 PNG 로
-      const c = document.createElement('canvas'); c.width = w; c.height = hgt; c.getContext('2d').drawImage(bmp, 0, 0);
-      bytes = new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/png'))).arrayBuffer());
-    }
-    bmp.close?.();
-    await hwpDo(hwp.session.insertImageFresh(bytes, w, hgt), '그림을 넣었습니다');
-  } catch (err) { toast('그림을 읽지 못했습니다: ' + (err?.message || err), { error: true }); }
+  try { await hwpInsertImageBlob(f); } catch (err) { toast('그림을 읽지 못했습니다: ' + (err?.message || err), { error: true }); }
 });
+// 한글 문서에 붙여넣기·끌어 놓기: 엔진은 글만 받으므로 그림은 앱이 넣음 (안 그러면 그림이 빠짐)
+// - 그림만(이미지 복사·스크린샷): 그 그림을 넣음
+// - 웹 페이지 조각(글+그림): 글은 엔진이 넣고, 그 안의 그림은 내려받아 이어서 넣음 (못 받은 그림은 알림)
+$('#hwpHost').addEventListener('paste', (e) => {
+  if (!hwp?.session || (hwp.ink && hwp.ink.mode)) return;
+  const dt = e.clipboardData;
+  const files = [...(dt?.files || [])].filter((f) => f.type.startsWith('image/'));
+  const html = dt?.getData('text/html') || '';
+  const text = dt?.getData('text/plain') || '';
+  if (files.length && !text.trim()) {
+    e.preventDefault(); e.stopPropagation();
+    (async () => { for (const f of files) await hwpInsertImageBlob(f, files.length > 1 ? `그림 ${files.length}개를 넣었습니다` : '그림을 넣었습니다').catch((err) => toast('그림을 넣지 못했습니다: ' + (err?.message || err), { error: true })); })();
+    return;
+  }
+  const srcs = html ? [...new DOMParser().parseFromString(html, 'text/html').images].map((im) => im.getAttribute('src')).filter(Boolean) : [];
+  if (!srcs.length && !files.length) return;
+  setTimeout(async () => { // 글이 먼저 들어간 뒤
+    await hwp?.session?.settle().catch(() => {});
+    let ok = 0, fail = 0;
+    const blobs = files.length ? files : [];
+    for (const src of srcs) { const b = await fetchImageBlob(new URL(src, location.href).href); if (b) blobs.push(b); else fail++; }
+    for (const b of blobs) { const why = await hwpInsertImageBlob(b, '').catch(() => 'x'); if (why === false || typeof why === 'string') fail++; else ok++; }
+    if (ok || fail) toast(`붙여넣은 그림 ${ok}개를 넣었습니다` + (fail ? ` · ${fail}개는 사이트가 막아 가져오지 못했습니다 (그림을 따로 저장해 "그림" 단추로 넣어 주세요)` : ''), { error: !!fail && !ok, ms: 4000 });
+  }, 400);
+}, true);
+$('#hwpHost').addEventListener('dragover', (e) => { if (hwp?.session && [...(e.dataTransfer?.items || [])].some((i) => i.type.startsWith('image/'))) e.preventDefault(); });
+$('#hwpHost').addEventListener('drop', (e) => {
+  const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith('image/'));
+  if (!hwp?.session || !files.length) return;
+  e.preventDefault(); e.stopPropagation();
+  (async () => { for (const f of files) await hwpInsertImageBlob(f).catch((err) => toast('그림을 넣지 못했습니다: ' + (err?.message || err), { error: true })); })();
+}, true);
 
 /** 엔진 단축키 → 앱 동작. check=true 면 할 수 있는지만 */
 function hwpShortcut(cmd, check) {
@@ -3254,6 +3298,7 @@ $('#btnNote').addEventListener('click', () => insertNote());
 // 붙여넣기(Ctrl+V)와 끌어 놓기로도 그림 넣기
 document.addEventListener('paste', (e) => {
   if (state.screen !== 'editor' || state.editing || e.target.closest?.('input, textarea')) return;
+  if (hwp && !hwp.ink?.mode) return; // 한글 문서: #hwpHost 붙여넣기가 문서 안에 넣음
   const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/'));
   if (f) { e.preventDefault(); pendingClipPaste = false; insertImageFile(f); }
 });
