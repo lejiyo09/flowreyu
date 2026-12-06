@@ -258,11 +258,50 @@ const SelectKeys = Extension.create({
       if (!hit) return dir < 0 ? 0 : view.state.doc.content.size; // 맨 위·아래 줄: 문서 처음·끝까지
       return hit.pos;
     };
+    // ── 표: 칸 경계를 넘으면 칸 전체 선택 (Word 와 같음). 칸 선택 중이면 방향키마다 칸 단위로 넓힘 ──
+    const cellAt = (state, pos) => { const $p = state.doc.resolve(pos); for (let d = $p.depth; d > 0; d--) { const n = $p.node(d).type.name; if (n === 'tableCell' || n === 'tableHeader') return $p.before(d); } return null; };
+    /** 옆 칸(같은 줄 앞뒤) / 위아래 칸(가로 가운데가 겹치는 칸) */
+    const neighbor = (view, cellPos, dir) => {
+      const td = view.nodeDOM(cellPos);
+      if (!td || td.nodeType !== 1) return null;
+      let el = null;
+      if (dir === 'left') el = td.previousElementSibling;
+      else if (dir === 'right') el = td.nextElementSibling;
+      else {
+        const tr = td.parentElement, rows = [...tr.parentElement.children];
+        const r = td.getBoundingClientRect(), cx = (r.left + r.right) / 2;
+        for (let i = rows.indexOf(tr) + (dir === 'down' ? Math.max(1, td.rowSpan || 1) : -1); i >= 0 && i < rows.length; i += dir === 'down' ? 1 : -1) {
+          // 위아래 줄에서 가로 가운데가 겹치는 칸 (합쳐진 칸 때문에 그 줄에 없으면 더 넘어감)
+          el = [...rows[i].children].find((c) => { const q = c.getBoundingClientRect(); return q.left <= cx && cx <= q.right; }) || null;
+          if (el) break;
+        }
+      }
+      if (!el || !/^T[DH]$/.test(el.tagName)) return null;
+      try { const p = view.posAtDOM(el, 0); return cellAt(view.state, p); } catch { return null; }
+    };
+    const tableArrow = (dir, textHead) => () => {
+      const view = this.editor.view, { state } = view, sel = state.selection;
+      if (sel.$anchorCell) { // 이미 칸 선택: 머리 칸을 옆으로
+        const next = neighbor(view, sel.$headCell.pos, dir);
+        if (next != null) this.editor.commands.setCellSelection({ anchorCell: sel.$anchorCell.pos, headCell: next });
+        return true;
+      }
+      const aCell = cellAt(state, sel.anchor), hCell = cellAt(state, sel.head);
+      if (aCell == null || hCell == null) return textHead(); // 표 밖: 글자 단위
+      // 글자 단위로 옮긴 머리가 지금 칸을 벗어나면 → 칸 선택으로
+      const head = (dir === 'left' ? step(-1) : dir === 'right' ? step(1) : vertical(dir === 'up' ? -1 : 1))(view, sel.head);
+      if (head != null && cellAt(state, head) === hCell) return textHead();
+      const next = neighbor(view, hCell, dir);
+      if (next == null) return true; // 표 끝: 그대로
+      goalX = null;
+      this.editor.commands.setCellSelection({ anchorCell: aCell, headCell: next });
+      return true;
+    };
     return {
-      'Shift-ArrowLeft': extend(step(-1)),
-      'Shift-ArrowRight': extend(step(1)),
-      'Shift-ArrowUp': extend(vertical(-1), true),
-      'Shift-ArrowDown': extend(vertical(1), true),
+      'Shift-ArrowLeft': tableArrow('left', extend(step(-1))),
+      'Shift-ArrowRight': tableArrow('right', extend(step(1))),
+      'Shift-ArrowUp': tableArrow('up', extend(vertical(-1), true)),
+      'Shift-ArrowDown': tableArrow('down', extend(vertical(1), true)),
       'Shift-Home': extend(lineEdge(false)),
       'Shift-End': extend(lineEdge(true)),
     };

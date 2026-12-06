@@ -22,7 +22,7 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.7.3';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
@@ -1817,7 +1817,16 @@ $('#fmtBar').addEventListener('click', (e) => {
     rowAfter: () => c().addRowAfter().run(), colAfter: () => c().addColumnAfter().run(),
     rowDel: () => c().deleteRow().run(), colDel: () => c().deleteColumn().run(),
     merge: () => { if (!c().mergeCells().run()) toast('합칠 칸들을 끌어서 함께 선택하세요'); },
-    split: () => { if (!c().splitCell().run()) toast('합쳐진 칸에서만 나눌 수 있습니다'); },
+    split: () => {
+      // 여러 칸을 골랐으면 그 안의 합쳐진 칸을 모두 나눔 (뒤쪽 칸부터: 앞쪽 칸 자리는 바뀌지 않음) · 한 번에 실행 취소
+      const sel = ed.state.selection, merged = [];
+      if (sel.$anchorCell) sel.forEachCell((cell, pos) => { if ((cell.attrs.colspan || 1) > 1 || (cell.attrs.rowspan || 1) > 1) merged.push(pos); });
+      if (!merged.length) { if (!c().splitCell().run()) toast('합쳐진 칸에서만 나눌 수 있습니다'); return; }
+      merged.sort((a, b) => b - a);
+      let ch = c();
+      for (const pos of merged) ch = ch.setCellSelection({ anchorCell: pos, headCell: pos }).splitCell();
+      if (ch.run()) toast(merged.length > 1 ? `합쳐진 칸 ${merged.length}개를 모두 나눴습니다` : '칸을 나눴습니다'); else toast('나누지 못했습니다', { error: true });
+    },
     tableDel: () => c().deleteTable().run(),
   };
   cmds[a]?.();
