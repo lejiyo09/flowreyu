@@ -22,7 +22,7 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '1.7.1';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
@@ -1849,6 +1849,42 @@ async function downloadSource() {
  * DOCX 로 저장: 가져온 뒤 고치지 않았으면 원본 파일 그대로. 고쳤거나 새로 만든 노트는 새로 만든 DOCX —
  * 원본에서 옮기지 못한 요소나 저장 중 근사한 것이 있으면 먼저 알리고, 가져온 문서는 원본과 다른 이름으로.
  */
+/**
+ * Word 저장 전: 그림을 Word 가 받는 형식(PNG·JPEG·GIF·BMP)의 data: 주소로.
+ * 외부 주소 그림은 내려받아 넣고(사이트가 막으면 화면에 이미 보이는 그림을 캔버스로 옮겨 시도), 그래도 안 되면 주소 그대로 둠 → docx.js 가 연결된 그림으로 저장
+ */
+async function inlineDocxImages(json) {
+  const okData = /^data:image\/(png|jpe?g|gif|bmp);base64,/i;
+  const toDataUrl = (blob) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+  const viaCanvas = (img) => { const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0); return c.toDataURL('image/png'); };
+  const loadImg = (src, cors) => new Promise((res, rej) => { const im = new Image(); if (cors) im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = rej; im.src = src; });
+  const cache = new Map();
+  async function convert(src) {
+    if (!src || okData.test(src)) return src;
+    if (cache.has(src)) return cache.get(src);
+    let out = src;
+    try {
+      if (src.startsWith('data:') || src.startsWith('blob:')) out = viaCanvas(await loadImg(src, false)); // WebP·SVG 등 → PNG
+      else {
+        let blob = null;
+        try { const r = await fetch(src, { mode: 'cors' }); if (r.ok) blob = await r.blob(); } catch { /* 사이트가 막음 */ }
+        if (blob && /^image\/(png|jpe?g|gif|bmp)$/i.test(blob.type)) out = await toDataUrl(blob);
+        else if (blob) out = viaCanvas(await loadImg(URL.createObjectURL(blob), false));
+        else out = viaCanvas(await loadImg(src, true)); // CORS 를 허용하는 그림 서버
+      }
+    } catch { out = src; } // 못 가져옴: 주소 그대로 (연결된 그림)
+    cache.set(src, out);
+    return out;
+  }
+  const walk = async (n) => {
+    if (n.type === 'image' && n.attrs?.src) n.attrs = { ...n.attrs, src: await convert(n.attrs.src) };
+    if (n.content) for (const c of n.content) await walk(c);
+  };
+  const copy = structuredClone(json);
+  await walk(copy);
+  return copy;
+}
+
 async function saveTypingDocx() {
   if (!typing) return;
   const src = typing.meta.source;
@@ -1860,7 +1896,8 @@ async function saveTypingDocx() {
   try {
     await flushTyping();
     const { exportDocx } = await import('./docx.js');
-    const { bytes, lost } = exportDocx(typing.ed.editor.getJSON(), typing.meta.page, { title: typing.meta.name });
+    const json = await inlineDocxImages(typing.ed.editor.getJSON()); // 외부 주소·WebP·SVG 그림도 빠지지 않게 파일 안으로
+    const { bytes, lost } = exportDocx(json, typing.meta.page, { title: typing.meta.name });
     busy(null);
     const fromOriginal = src ? [...(src.warnings || [])] : [];
     const issues = [...fromOriginal.map((x) => '원본에서 옮기지 못함: ' + x), ...lost.map((x) => '저장 중 근사: ' + x)];

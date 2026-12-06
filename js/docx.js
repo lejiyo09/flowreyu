@@ -697,17 +697,24 @@ export function exportDocx(doc, page, { title = '' } = {}) {
   function imageXml(n) {
     const src = n.attrs?.src || '';
     const m = /^data:(image\/(png|jpe?g|gif|bmp));base64,(.*)$/.exec(src);
-    if (!m) { LOST('외부 주소 그림 (저장되지 않음)'); return ''; }
-    const ext = m[2] === 'jpeg' || m[2] === 'jpg' ? 'jpeg' : m[2];
-    const bin = Uint8Array.from(atob(m[3]), (c) => c.charCodeAt(0));
-    const name = `media/image${++imgN}.${ext}`;
-    media.push({ path: 'word/' + name, bytes: bin });
-    const id = rel('http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', name);
+    let id, bin = null, ext = 'png', linked = false;
+    if (m) {
+      ext = m[2] === 'jpeg' || m[2] === 'jpg' ? 'jpeg' : m[2];
+      bin = Uint8Array.from(atob(m[3]), (c) => c.charCodeAt(0));
+      const name = `media/image${++imgN}.${ext}`;
+      media.push({ path: 'word/' + name, bytes: bin });
+      id = rel('http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', name);
+    } else if (/^https?:\/\//i.test(src)) {
+      // 내려받을 수 없던 외부 주소 그림: 빼지 않고 "연결된 그림"으로 (Word 가 온라인일 때 그 주소에서 보여 줌)
+      id = rel('http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', src, true);
+      linked = true;
+      LOST('외부 주소 그림 (파일에 넣지 못해 주소로 연결 — 인터넷이 될 때 보임)');
+    } else { LOST('읽을 수 없는 그림'); return ''; }
     let w = Number(n.attrs.width) || 0, h = Number(n.attrs.height) || 0;
-    if (!w || !h) { const d = imageSize(bin); if (d) { const k = Math.min(1, contentW / d.w); w = w || d.w * k; h = h || (d.h * (w / d.w)); } else { w = w || 200; h = h || 150; } }
+    if (!w || !h) { const d = bin ? imageSize(bin) : null; if (d) { const k = Math.min(1, contentW / d.w); w = w || d.w * k; h = h || (d.h * (w / d.w)); } else { w = w || 200; h = h || 150; } }
     if (w > contentW) { h *= contentW / w; w = contentW; }
     const cx = Math.round(w * EMU), cy = Math.round(h * EMU), dn = ++drawN, alt = xe(n.attrs.alt || '');
-    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${dn}" name="그림 ${dn}" descr="${alt}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${dn}" name="image${dn}.${ext}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${dn}" name="그림 ${dn}" descr="${alt}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${dn}" name="image${dn}.${ext}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip ${linked ? 'r:link' : 'r:embed'}="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
   }
 
   function pPrXml(n, extra = '') {
