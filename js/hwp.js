@@ -36,6 +36,7 @@ export class HwpSession {
       const format = typeof bytes === 'string' ? bytes : E.detectDocumentFormat(bytes);
       const st = typeof bytes === 'string' ? await editor.createDocument({ format, editable: true }) : await editor.load(bytes, { format, editable: true });
       const s = new HwpSession(editor, surface, format, st.operationRevision);
+      s.root = root;
       s.detachTouch = touchNavigation(root, s);
       // 엔진의 글 입력 칸에도 Grammarly 등 확장이 붙지 않게 (캔버스 위 엉뚱한 자리에 밑줄이 뜸)
       for (const ta of root.querySelectorAll('textarea')) { ta.setAttribute('data-gramm', 'false'); ta.setAttribute('data-gramm_editor', 'false'); ta.setAttribute('data-enable-grammarly', 'false'); ta.spellcheck = false; }
@@ -279,9 +280,47 @@ export class HwpSession {
   }
   /** 셀 합치기: 칸 여러 개를 블록으로 선택한 뒤 (F5 또는 끌기) */
   async _mergeCells() {
-    const m = this.surface.captureSourceTableCellMerge?.();
+    let m = this.surface.captureSourceTableCellMerge?.();
+    // 새로 만든 표: 엔진은 파일에 있던 표만 합칠 수 있음 → 저장·다시 불러오기(새 표가 파일의 표가 됨) 뒤 고른 칸을 다시 골라 합침
+    if (!m && this.fileFormat === 'hwpx' && this.surface.hasCellBlock?.() && this._blk?.created) {
+      const blk = this._blk;
+      await this.reload({ keepScroll: true });
+      if (await this.replayBlock(blk)) m = this.surface.captureSourceTableCellMerge?.();
+      if (!m) return '새 표를 다시 불러왔지만 칸 선택을 되살리지 못했습니다 — 칸을 다시 고른 뒤 "합치기"를 누르세요';
+    }
+    // 이미 합친 칸이 있는 표: 지금 한글 엔진(@ohah/hwpjs 0.1.2)은 그 표에서 더 합치지 못함
+    if (!m && this.fileFormat === 'hwpx' && this.surface.hasCellBlock?.()) return '이 표에는 이미 합친 칸이 있어 지금 한글 엔진이 더 합치지 못합니다 (표마다 한 번까지). 다른 표에서는 됩니다';
     if (!m) return this.fileFormat === 'hwp5' ? 'HWP(.hwp) 표의 셀 합치기는 엔진이 아직 지원하지 않습니다 (.hwpx 에서는 됩니다)' : '합칠 칸을 두 개 이상 고르세요: 칸을 누른 뒤 "칸→"·"칸↓" (키보드: F5 두 번 → 방향키)';
     return this.run(H.MERGE_SOURCE_TABLE_CELLS_COMMAND, m.target);
+  }
+  /** 기록해 둔 칸 고르기(누른 칸 + 칸→/칸↓·방향키, 또는 끌기)를 다시 함 → 칸 블록이 생기면 true */
+  async replayBlock(b) {
+    const sc = findScroller(this.root);
+    sc.scrollLeft = b.sl; sc.scrollTop = b.st;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const fire = (type, x, y, buttons, Ctor = PointerEvent) => {
+      const el = document.elementFromPoint(x, y);
+      if (!el || !this.root.contains(el)) return false;
+      el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window, detail: 1 }));
+      return true;
+    };
+    this._replaying = true;
+    try {
+      const a = b.anchor;
+      if (!fire('pointerdown', a.x, a.y, 1)) return false;
+      fire('mousedown', a.x, a.y, 1, MouseEvent);
+      if (b.to) { // 끌어서 고름
+        for (let k = 1; k <= 6; k++) { const x = a.x + (b.to.x - a.x) * k / 6, y = a.y + (b.to.y - a.y) * k / 6; fire('pointermove', x, y, 1); fire('mousemove', x, y, 1, MouseEvent); await new Promise((r) => setTimeout(r, 16)); }
+        fire('pointerup', b.to.x, b.to.y, 0); fire('mouseup', b.to.x, b.to.y, 0, MouseEvent);
+      } else {
+        fire('pointerup', a.x, a.y, 0); fire('mouseup', a.x, a.y, 0, MouseEvent); fire('click', a.x, a.y, 0, MouseEvent);
+        await new Promise((r) => setTimeout(r, 80));
+        this._blockExtending = false;
+        for (const d of b.steps) await this.extendCellBlock(d);
+      }
+      await new Promise((r) => setTimeout(r, 120));
+      return !!this.surface.hasCellBlock?.();
+    } finally { this._replaying = false; }
   }
   /** 셀 나누기: 지금 칸을 rows×cols 로 */
   async _splitCell(rows, cols) {
@@ -296,6 +335,7 @@ export class HwpSession {
    * dir: 'ArrowRight'|'ArrowDown'|'ArrowLeft'|'ArrowUp'. 블록이 생기면 true
    */
   async extendCellBlock(dir) {
+    if (this._blk && !this._replaying) this._blk.steps.push(dir);
     if (!this.surface.hasCellBlock?.() || !this._blockExtending) {
       if (!this.surface.requestCellBlock?.(false)) return false;
       this.surface.requestCellBlock?.(false);
@@ -451,10 +491,12 @@ export class HwpSession {
     return screenPages(bytes, scale);
   }
   /** 지금 내용을 저장해 같은 편집기로 다시 열기 (엔진이 새 개체를 정리한 상태로). 본문 커서 자리는 유지 */
-  async reload() {
+  async reload({ keepScroll = false } = {}) {
     const sel = this.state().selection;
+    const sc = keepScroll && this.root ? findScroller(this.root) : null, pos = sc ? { l: sc.scrollLeft, t: sc.scrollTop } : null;
     const { bytes } = await this.save();
     await this.editor.load(bytes, { format: this.fileFormat, editable: true });
+    if (pos) { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const s2 = findScroller(this.root); s2.scrollLeft = pos.l; s2.scrollTop = pos.t; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }
     if (sel && sel.owner === `section:${sel.section}:body`) {
       try { await this.editor.setSelection(H.createParagraphSelection(this.state(), { section: sel.section, paragraph: sel.paragraph, startUnit: sel.startUnit, endUnit: sel.startUnit })); this.focus(); } catch { /* 커서는 다시 눌러야 함 */ }
     }
@@ -555,6 +597,14 @@ function describe(reason) {
  * 손가락 조작: 엔진 캔버스는 touch-action:none 이라 그대로면 손가락으로 넘길 수 없다.
  * 한 손가락 끌기 = 문서 스크롤, 짧은 탭 = 그 자리 클릭(커서), 두 손가락 = 확대·축소. 펜·마우스는 엔진이 그대로 받음.
  */
+/** 엔진 화면에서 스크롤되는 칸 */
+function findScroller(root) {
+  for (const el of root.querySelectorAll('div')) {
+    const o = getComputedStyle(el).overflowY;
+    if ((o === 'auto' || o === 'scroll') && el.scrollHeight > el.clientHeight) return el;
+  }
+  return root.querySelector('div div') || root;
+}
 function touchNavigation(root, session) {
   const pts = new Map(); // pointerId → {x, y}
   let start = null, moved = false, pinch = null, raf = 0, nextScale = 0;
@@ -603,6 +653,7 @@ function touchNavigation(root, session) {
     const tap = start && !moved && e.type === 'pointerup' && performance.now() - start.t < 600;
     start = null;
     if (tap) { // 탭: 같은 자리에 마우스 클릭을 보내 엔진이 커서를 놓게
+      { const sc = findScroller(root); const blk = (session._blk = { anchor: { x: e.clientX, y: e.clientY }, sl: sc.scrollLeft, st: sc.scrollTop, steps: [] }); setTimeout(() => { if (session._blk === blk) blk.created = !!session.surface?.captureGeneratedTableGridSelection?.(); }, 60); }
       const target = document.elementFromPoint(e.clientX, e.clientY);
       if (!target || !root.contains(target) || target.classList.contains('hwp-ink')) return; // 필기 모드: 탭은 아무것도 안 함
       const o = { bubbles: true, cancelable: true, composed: true, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window };
@@ -615,7 +666,17 @@ function touchNavigation(root, session) {
     }
   };
   // 마우스·펜으로 눌러도 엔진의 글 입력 칸에 초점이 가지 않아 키보드 입력이 사라짐 → 누른 뒤 초점 주기
-  root.addEventListener('pointerdown', (e) => { if (e.isTrusted && !e.target.classList?.contains('hwp-ink')) { session.lastPoint = { x: e.clientX, y: e.clientY }; session._blockExtending = false; } }, true);
+  root.addEventListener('pointerdown', (e) => { if (e.isTrusted && !e.target.classList?.contains('hwp-ink')) { session.lastPoint = { x: e.clientX, y: e.clientY }; session._blockExtending = false; if (e.pointerType !== 'touch') { const sc = findScroller(root); session._down = { x: e.clientX, y: e.clientY, sl: sc.scrollLeft, st: sc.scrollTop }; } } }, true);
+  // 칸 고르기 기록 (새 표 합치기에서 다시 불러온 뒤 되살리려고): 누른 자리 + 끌었으면 끝 자리
+  root.addEventListener('pointerup', (e) => {
+    if (!e.isTrusted || e.pointerType === 'touch' || !session._down) return;
+    const d = session._down; session._down = null;
+    const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6;
+    const blk = (session._blk = { anchor: { x: d.x, y: d.y }, sl: d.sl, st: d.st, steps: [], ...(moved ? { to: { x: e.clientX, y: e.clientY } } : {}) });
+    setTimeout(() => { if (session._blk === blk) blk.created = !!session.surface?.captureGeneratedTableGridSelection?.(); }, 60); // 새로 만든 표의 칸인지
+  }, true);
+  // 키보드로 블록 넓히기 (F5 두 번 → 방향키)
+  root.addEventListener('keydown', (e) => { if (e.isTrusted && /^Arrow/.test(e.key) && session.surface?.hasCellBlock?.() && session._blk && !session._replaying) session._blk.steps.push(e.key); }, true);
   const focusAfter = (e) => {
     if (e.pointerType === 'touch') return;
     setTimeout(() => { const a = document.activeElement; if (!(a?.tagName === 'TEXTAREA' && root.contains(a))) session.focus(); }, 0);

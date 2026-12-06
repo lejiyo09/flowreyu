@@ -22,7 +22,7 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.7.4';
+const APP_VERSION = '1.7.5';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
