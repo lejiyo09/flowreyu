@@ -22,7 +22,7 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.7.5';
+const APP_VERSION = '1.7.6';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
@@ -5783,6 +5783,7 @@ async function initAutoBackup() {
 // ───────────────────────────── 시작 ─────────────────────────────
 
 async function boot() {
+  store.requestPersist(); // 켤 때마다: 크롬이 공간 부족으로 노트·앱 파일을 지우지 않게 (설치한 앱은 보통 바로 허용)
   renderToolbar();
   dbg.enable(settings.get('debug'));
   $('#btnDebug').hidden = !settings.get('debug');

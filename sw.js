@@ -7,7 +7,7 @@
 //   (실행 중에 코드가 섞이지 않도록 자동 교체는 하지 않는다)
 
 // <precache> (tools/gen-sw.js 가 생성 — 직접 고치지 말 것)
-const VERSION = '5c0ff9d652e3';
+const VERSION = 'ba93d08561f7';
 const LAZY_VERSION = '192e6e09caf0'; // vendor/hwpjs/ (처음 쓸 때 받음)
 const PRECACHE = [
   "./",
@@ -268,17 +268,43 @@ const CACHE = `flexnote-${VERSION}`;
 // 한글 엔진(vendor/hwpjs, 약 9MB): 처음 쓸 때 받아 이 캐시에 — 앱이 업데이트돼도 엔진이 그대로면 다시 받지 않음
 const LAZY_CACHE = `flexnote-lazy-${LAZY_VERSION}`;
 
-self.addEventListener('install', (e) => {
-  e.waitUntil((async () => {
-    const c = await caches.open(CACHE);
-    // HTTP 캐시를 거치지 않고 받아서 이전 버전 파일이 섞이지 않게 한다
-    await c.addAll(PRECACHE.map((u) => new Request(u, { cache: 'reload' })));
-  })());
-});
+/** 사전 캐시 채우기 (HTTP 캐시를 거치지 않고 받아서 이전 버전 파일이 섞이지 않게) */
+async function fillCache() {
+  const c = await caches.open(CACHE);
+  await c.addAll(PRECACHE.map((u) => new Request(u, { cache: 'reload' })));
+}
+self.addEventListener('install', (e) => { e.waitUntil(fillCache()); });
+
+// 캐시가 비어 있으면(브라우저가 공간 부족으로 지움 등) 온라인일 때 다시 채움 — 다음에 와이파이가 끊겨도 열리게
+let healing = null;
+async function healCache() {
+  if (healing) return healing;
+  healing = (async () => {
+    try { const c = await caches.open(CACHE); if (!(await c.match('./')) || !(await c.match('js/main.js'))) await fillCache(); }
+    catch { /* 오프라인: 다음 기회에 */ }
+    finally { healing = null; }
+  })();
+  return healing;
+}
+
+/** 앱 파일을 하나도 찾을 수 없을 때 (오프라인 + 캐시 없음): 브라우저 오류 화면 대신 안내 */
+function offlinePage() {
+  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FlexNote</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f7f9;color:#1c1f24;font:16px/1.7 system-ui,"Noto Sans KR",sans-serif}@media(prefers-color-scheme:dark){body{background:#14161a;color:#e8eaee}}main{max-width:480px;padding:24px}h1{font-size:20px}button{font:inherit;padding:8px 16px;border-radius:10px;border:0;background:#1e63d6;color:#fff}</style></head>
+<body><main><h1>FlexNote 를 오프라인으로 열 수 없어요</h1>
+<p>이 기기에 저장해 둔 앱 파일이 없어요. 크롬이 저장 공간이 부족할 때 지웠거나, 아직 한 번도 온라인에서 끝까지 열린 적이 없을 수 있어요.</p>
+<p>와이파이에 연결해 한 번 열면 다시 오프라인으로 쓸 수 있어요. (노트 자체는 이 화면과 상관없이 기기에 남아 있으면 그대로예요)</p>
+<button onclick="location.reload()">다시 시도</button></main></body></html>`;
+  return new Response(html, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+}
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k.startsWith('flexnote-') && k !== CACHE && k !== LAZY_CACHE) await caches.delete(k);
+    // 새 버전 캐시가 완전할 때만 옛 버전을 지움 (안 그러면 오프라인에서 열 것이 하나도 없을 수 있음)
+    const cur = await caches.open(CACHE);
+    const complete = !!(await cur.match('./')) && !!(await cur.match('js/main.js'));
+    if (complete) for (const k of await caches.keys()) if (k.startsWith('flexnote-') && !k.startsWith('flexnote-lazy-') && k !== CACHE) await caches.delete(k);
+    for (const k of await caches.keys()) if (k.startsWith('flexnote-lazy-') && k !== LAZY_CACHE) await caches.delete(k);
     await self.clients.claim();
   })());
 });
@@ -296,11 +322,17 @@ self.addEventListener('fetch', (e) => {
     const cache = await caches.open(CACHE);
     // 페이지 이동(앱 실행)은 항상 캐시된 index.html — 주소 뒤 ?쿼리 가 붙어도 동일
     if (req.mode === 'navigate') {
-      const hit = (await cache.match('./')) || (await cache.match('index.html'));
+      // 지금 버전 → (없으면) 이전 버전 캐시 → 네트워크 → 안내 화면. 캐시가 비었으면 온라인일 때 다시 채움
+      let hit = (await cache.match('./')) || (await cache.match('index.html'));
+      if (!hit) {
+        e.waitUntil(healCache());
+        const scope = new URL('./', self.registration.scope).href;
+        hit = (await caches.match(scope)) || (await caches.match(new URL('index.html', scope).href));
+      }
       if (hit) return hit;
-      return fetch(req);
+      try { return await fetch(req); } catch { return offlinePage(); }
     }
-    const hit = await cache.match(req, { ignoreSearch: true });
+    const hit = (await cache.match(req, { ignoreSearch: true })) || (await caches.match(req, { ignoreSearch: true })); // 이전 버전 캐시에라도 있으면
     if (hit) return hit;
     if (url.pathname.includes('/vendor/hwpjs/')) { // 큰 파일: 시간 제한 없이 받고 보관 (다음부터 오프라인으로도)
       const lazy = await caches.open(LAZY_CACHE);
