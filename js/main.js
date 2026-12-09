@@ -22,13 +22,14 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.7.6';
+const APP_VERSION = '1.8.0';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
   standardFontDataUrl: new URL('../vendor/pdfjs/standard_fonts/', import.meta.url).href,
   isEvalSupported: false,
   enableXfa: false,
+  ...(globalThis.__fxPdfOpts || {}), // 한 파일 판(tools/build-single.js): 문자표·글꼴을 파일 안에서
 };
 
 const state = {
@@ -5861,10 +5862,10 @@ function setupServiceWorker() {
   }).catch((e) => console.warn('서비스 워커 등록 실패', e));
 }
 
-if (location.protocol === 'file:') {
+if (location.protocol === 'file:' && !globalThis.__FX_SINGLE) {
   document.body.innerHTML = '<div style="padding:32px;font:16px system-ui;line-height:1.6"><h2>로컬 서버로 실행해 주세요</h2><p>file:// 로 직접 열면 브라우저 보안 정책 때문에 모듈과 PDF.js 워커를 불러올 수 없습니다.</p><p>폴더에서 <code>node server.js</code> 또는 <code>python3 -m http.server 8080</code> 실행 후 <code>http://localhost:8080</code> 으로 접속하세요.</p></div>';
 } else {
-  setupServiceWorker();
+  if (!globalThis.__FX_SINGLE) setupServiceWorker(); // 한 파일 판은 파일 자체가 오프라인 사본
   boot();
 }
 
