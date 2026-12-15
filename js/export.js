@@ -120,6 +120,19 @@ export async function exportAnnotatedPdf(pdfBytes, pageTransforms, getItems, onP
   return pdf.save({ useObjectStreams: !gallery });
 }
 
+/**
+ * 쪽 그림(JPEG)들로 새 PDF. 원본 PDF 구조가 깨져 pdf-lib 가 못 고칠 때(예: "Expected instance of …, but got instance of undefined")
+ * 화면에 보이는 그대로 다시 만들어 필기를 얹기 위한 바탕. pages: [{ w, h, jpg: Uint8Array }] (w·h 는 pdf.js 배율 1 뷰포트 크기)
+ */
+export async function imagesToPdf(pages) {
+  const pdf = await PDFDocument.create();
+  for (const p of pages) {
+    const page = pdf.addPage([p.w, p.h]);
+    page.drawImage(await pdf.embedJpg(p.jpg), { x: 0, y: 0, width: p.w, height: p.h });
+  }
+  return pdf.save({ useObjectStreams: true });
+}
+
 /** 사용자 링크 → PDF 링크 주석 (다른 PDF 뷰어에서도 눌러서 이동) */
 function addLinkAnnot(pdf, pages, page, inv, it) {
   const pt = (x, y) => [inv[0] * x + inv[2] * y + inv[4], inv[1] * x + inv[3] * y + inv[5]];

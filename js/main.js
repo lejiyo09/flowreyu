@@ -22,7 +22,7 @@ import { sanitizeItem, TEXT_FONT, textLayout, imageHooks, putImage, NOTE_COLORS,
 import { setMask, maskCanvas, MASK_COLORS } from './colormask.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 const PDF_OPTS = {
   cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
   cMapPacked: true,
@@ -2534,6 +2534,40 @@ async function surfacePdfBytes(doc) {
   return exportSurfacePdf([{ w: w * s, h: h * s, ox: x0 - pad, oy: y0 - pad, s }], () => items, progress, opts);
 }
 
+/**
+ * 원본 PDF + 필기 → PDF 바이트. pdf-lib 가 원본 구조(깨진 참조 등)를 못 다루면 pdf.js 로 쪽을 그림으로 그려
+ * 새 PDF 를 만들고 그 위에 필기를 얹는다 (결과에 rasterized = true).
+ */
+async function annotatedPdfBytes(getItems, progress) {
+  const ex = await import('./export.js');
+  const opts = { getBlob: (id) => store.getBlob(id), gallery: !!settings.get('exportGallery') };
+  try {
+    return await ex.exportAnnotatedPdf(await state.blob.arrayBuffer(), viewer.pages.map((p) => p.vt), getItems, progress, opts);
+  } catch (e) {
+    console.warn('[export] 원본 PDF 를 그대로 쓸 수 없어 쪽을 그림으로 다시 만듭니다:', e);
+    const n = state.pdf.numPages, sheets = [];
+    for (let i = 0; i < n; i++) {
+      busy(`PDF 다시 만드는 중… ${i + 1}/${n}`);
+      const pg = await state.pdf.getPage(i + 1);
+      const vp1 = pg.getViewport({ scale: 1 });
+      const vp = pg.getViewport({ scale: Math.min(2.5, 4096 / Math.max(vp1.width, vp1.height)) });
+      const c = document.createElement('canvas');
+      c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+      sheets.push({ w: vp1.width, h: vp1.height, jpg: new Uint8Array(await blob.arrayBuffer()) });
+      c.width = c.height = 0;
+    }
+    const base = await ex.imagesToPdf(sheets);
+    // 새 쪽은 회전 없이 뷰포트 크기 그대로 → 뷰포트 변환 = [1,0,0,-1,0,h] (필기 좌표는 원래 뷰포트 좌표 그대로)
+    const out = await ex.exportAnnotatedPdf(base, sheets.map((s) => [1, 0, 0, -1, 0, s.h]), getItems, progress, opts);
+    out.rasterized = true;
+    return out;
+  }
+}
+
 async function exportPdf() {
   const doc = state.doc;
   if (!doc) return;
@@ -2551,11 +2585,10 @@ async function exportPdf() {
     for (const p of viewer.pages) {
       if (!p.vt && doc.items(p.index).length) p.vt = (await state.pdf.getPage(p.index + 1)).getViewport({ scale: 1 }).transform;
     }
-    const { exportAnnotatedPdf } = await import('./export.js');
-    const bytes = await exportAnnotatedPdf(await state.blob.arrayBuffer(), viewer.pages.map((p) => p.vt), (i) => doc.items(i),
-      (i, n) => busy(`PDF 만드는 중… ${i}/${n}`), { getBlob: (id) => store.getBlob(id), gallery: !!settings.get('exportGallery') });
+    const bytes = await annotatedPdfBytes((i) => doc.items(i), (i, n) => busy(`PDF 만드는 중… ${i}/${n}`));
     downloadPdf(bytes, doc.meta.name);
-    toast(settings.get('exportGallery') ? '필기가 포함된 PDF를 내보냈습니다 (크롬북 갤러리 호환)' : '필기가 포함된 PDF를 내보냈습니다');
+    if (bytes.rasterized) toast('원본 PDF 구조가 손상돼 쪽을 그림으로 다시 만들어 내보냈습니다 (글자 선택·검색은 안 됨)', { ms: 7000 });
+    else toast(settings.get('exportGallery') ? '필기가 포함된 PDF를 내보냈습니다 (크롬북 갤러리 호환)' : '필기가 포함된 PDF를 내보냈습니다');
   } catch (e) {
     console.error(e);
     toast('내보내기 실패: ' + (e?.message || e), { error: true, ms: 6000 });
@@ -2914,8 +2947,7 @@ async function exportSelectedPages(sel) {
   try {
     for (const p of viewer.pages) if (!p.vt && doc.items(p.index).length) p.vt = (await state.pdf.getPage(p.index + 1)).getViewport({ scale: 1 }).transform;
     const ex = await import('./export.js');
-    const full = await ex.exportAnnotatedPdf(await state.blob.arrayBuffer(), viewer.pages.map((p) => p.vt), (i) => (sel.includes(i) ? doc.items(i) : []),
-      null, { getBlob: (id) => store.getBlob(id), gallery: !!settings.get('exportGallery') });
+    const full = await annotatedPdfBytes((i) => (sel.includes(i) ? doc.items(i) : []), null);
     const bytes = await ex.reorderPdf(full, sel);
     const range = sel.length > 3 ? `${sel[0] + 1}-${sel[sel.length - 1] + 1}쪽 외` : sel.map((k) => k + 1).join(',') + '쪽';
     downloadPdf(bytes, `${doc.meta.name}_${range}`);
